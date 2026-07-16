@@ -1,0 +1,75 @@
+{
+  "title": "产品管理",
+  "table": {
+    "columns": {
+      "code": "产品编码",
+      "name": "产品名称",
+      "category_id": "产品分类",
+      "spec": "规格",
+      "unit": "单位",
+      "barcode": "条形码",
+      "cost_price": "成本价",
+      "sale_price": "零售价",
+      "stock": "库存",
+      "stock_warning_threshold": "库存预警阈值",
+      "is_retailable": "可零售",
+      "commission_rate": "提成比例",
+      "supplier_id": "供应商",
+      "image": "产品图片",
+      "sort": "排序",
+      "enabled": "启用状态",
+      "create_time": "创建时间"
+    },
+    "search": {
+      "code": "产品编码",
+      "name": "产品名称",
+      "category_id": "产品分类",
+      "is_retailable": "可零售",
+      "enabled": "启用状态",
+      "placeholder": {
+        "code": "请输入产品编码",
+        "name": "请输入产品名称",
+        "category_id": "请选择产品分类",
+        "is_retailable": "请选择是否可零售",
+        "enabled": "请选择启用状态"
+      }
+    }
+  },
+  "form": {
+    "id": "ID",
+    "code": "产品编码",
+    "name": "产品名称",
+    "category_id": "产品分类",
+    "spec": "规格",
+    "unit": "单位",
+    "barcode": "条形码",
+    "cost_price": "成本价",
+    "sale_price": "零售价",
+    "stock": "库存",
+    "stock_warning_threshold": "库存预警阈值",
+    "is_retailable": "可零售",
+    "commission_rate": "提成比例",
+    "supplier_id": "供应商",
+    "image": "产品图片",
+    "sort": "排序",
+    "enabled": "启用状态",
+    "remark": "备注",
+    "placeholder": {
+      "code": "请输入产品编码(同租户内唯一)",
+      "name": "请输入产品名称",
+      "category_id": "请选择产品分类",
+      "spec": "请输入规格",
+      "unit": "请选择单位",
+      "barcode": "请输入条形码",
+      "cost_price": "财务可见",
+      "sale_price": "请输入零售价",
+      "stock": "请输入库存数量",
+      "stock_warning_threshold": "请输入库存预警阈值",
+      "is_retailable": "请选择是否可零售",
+      "commission_rate": "请输入提成比例(0-1)",
+      "supplier_id": "请选择供应商",
+      "image": "请输入产品图片URL",
+      "remark": "请输入备注"
+    }
+  }
+}

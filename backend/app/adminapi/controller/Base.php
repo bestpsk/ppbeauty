@@ -1,0 +1,39 @@
+<?php
+declare(strict_types=1);
+
+/**
+ *+------------------
+ * madong
+ *+------------------
+ * Copyright (c) https://gitee.com/motion-code  All rights reserved.
+ *+------------------
+ * Author: Mr. April (405784684@qq.com)
+ *+------------------
+ * Official Website: http://www.madong.tech
+ */
+
+namespace app\adminapi\controller;
+
+use core\foundation\base\BaseController;
+
+/**
+ * adminapi 控制器基类
+ *
+ * 继承自 core 的 BaseController，仅提供 initialize() 钩子
+ * 子类 Crud.php 提供完整的 CRUD 实现
+ *
+ * @author Mr.April
+ * @since  1.0
+ */
+class Base extends BaseController
+{
+
+
+    /**
+     * 初始化
+     */
+    protected function initialize(): void
+    {
+
+    }
+}

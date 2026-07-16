@@ -1,0 +1,67 @@
+{
+  "title": "项目管理",
+  "table": {
+    "columns": {
+      "code": "项目编码",
+      "name": "项目名称",
+      "category_id": "项目分类",
+      "dept_id": "归属部门",
+      "standard_price": "标准价",
+      "duration": "时长(分钟)",
+      "commission": "提成",
+      "is_bookable": "可预约",
+      "is_discountable": "参与折扣",
+      "enabled": "启用状态",
+      "sort": "排序",
+      "create_time": "创建时间"
+    },
+    "search": {
+      "code": "项目编码",
+      "name": "项目名称",
+      "category_id": "项目分类",
+      "dept_id": "归属部门",
+      "is_bookable": "可预约",
+      "is_discountable": "参与折扣",
+      "enabled": "启用状态",
+      "placeholder": {
+        "code": "请输入项目编码",
+        "name": "请输入项目名称",
+        "category_id": "请选择项目分类",
+        "dept_id": "请选择归属部门",
+        "is_bookable": "请选择可预约状态",
+        "is_discountable": "请选择折扣参与状态",
+        "enabled": "请选择启用状态"
+      }
+    }
+  },
+  "form": {
+    "id": "ID",
+    "code": "项目编码",
+    "name": "项目名称",
+    "category_id": "项目分类",
+    "dept_id": "归属部门",
+    "standard_price": "标准价",
+    "duration": "服务时长(分钟)",
+    "commission_type": "提成方式",
+    "commission_value": "提成值",
+    "is_bookable": "可预约",
+    "is_discountable": "参与折扣",
+    "image": "封面图",
+    "description": "项目描述",
+    "sort": "排序",
+    "enabled": "启用状态",
+    "remark": "备注",
+    "placeholder": {
+      "code": "请输入项目编码(同租户内唯一)",
+      "name": "请输入项目名称",
+      "category_id": "请选择项目分类",
+      "dept_id": "请选择归属部门",
+      "standard_price": "请输入标准价",
+      "duration": "请输入服务时长(分钟)",
+      "commission_value": "请输入提成值",
+      "image": "请上传封面图",
+      "description": "功效、适合肤质、禁忌症等",
+      "remark": "请输入备注"
+    }
+  }
+}

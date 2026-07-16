@@ -1,0 +1,90 @@
+{
+  "title": "门店管理",
+  "table": {
+    "columns": {
+      "name": "门店名称",
+      "code": "门店编码",
+      "store_type": "门店类型",
+      "contact_person": "联系人",
+      "contact_phone": "联系电话",
+      "address": "门店地址",
+      "business_hours": "营业时段",
+      "business_status": "营业状态",
+      "multi_dept_cashier": "多部门收银",
+      "cross_store_member": "会员跨店",
+      "start_time": "开通时间",
+      "expire_time": "到期时间",
+      "enabled": "启用状态",
+      "sort": "排序",
+      "remark": "备注",
+      "create_time": "创建时间",
+      "assigned_depts": "已分配部门"
+    },
+    "search": {
+      "code": "门店编码",
+      "name": "门店名称",
+      "store_type": "门店类型",
+      "business_status": "营业状态",
+      "enabled": "启用状态",
+      "placeholder": {
+        "code": "请输入门店编码",
+        "name": "请输入门店名称",
+        "store_type": "请选择门店类型",
+        "business_status": "请选择营业状态",
+        "enabled": "请选择启用状态"
+      }
+    }
+  },
+  "form": {
+    "id": "ID",
+    "code": "门店编码",
+    "name": "门店名称",
+    "store_type": "门店类型",
+    "contact_person": "联系人",
+    "contact_phone": "联系电话",
+    "province": "省份",
+    "city": "城市",
+    "district": "区县",
+    "address": "详细地址",
+    "longitude": "经度",
+    "latitude": "纬度",
+    "business_hours_start": "营业开始时间",
+    "business_hours_end": "营业结束时间",
+    "business_status": "营业状态",
+    "multi_dept_cashier": "多部门收银开关",
+    "cross_store_member": "会员跨店通用",
+    "payment_config": "支付渠道",
+    "payment_config_cash": "现金",
+    "payment_config_wechat": "微信",
+    "payment_config_alipay": "支付宝",
+    "payment_config_bank": "银行卡",
+    "image": "门店图片",
+    "sort": "排序",
+    "enabled": "启用状态",
+    "remark": "备注",
+    "placeholder": {
+      "code": "请输入门店编码(同租户内唯一)",
+      "name": "请输入门店名称",
+      "store_type": "请选择门店类型",
+      "contact_person": "请输入联系人姓名",
+      "contact_phone": "请输入联系电话",
+      "province": "请选择省份",
+      "city": "请选择城市",
+      "district": "请选择区县",
+      "address": "请输入详细地址",
+      "business_hours_start": "如:09:00",
+      "business_hours_end": "如:22:00",
+      "remark": "请输入备注"
+    }
+  },
+  "assign": {
+    "title": "分配部门",
+    "drawer_title": "分配部门 - {name}",
+    "available": "可选部门",
+    "selected": "已选部门",
+    "submit": "保存",
+    "cancel": "取消",
+    "success": "分配成功",
+    "empty": "暂无部门数据"
+  }
+}

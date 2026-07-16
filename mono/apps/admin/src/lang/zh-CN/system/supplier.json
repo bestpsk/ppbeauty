@@ -1,0 +1,62 @@
+{
+  "title": "供应商管理",
+  "table": {
+    "columns": {
+      "code": "供应商编码",
+      "name": "供应商名称",
+      "supplier_type": "供应商类型",
+      "contact_person": "联系人",
+      "contact_phone": "联系电话",
+      "bank_name": "开户行",
+      "bank_account": "银行账号",
+      "settlement_cycle": "结算周期",
+      "supply_categories": "供货品类",
+      "cooperation_status": "合作状态",
+      "remark": "备注",
+      "sort": "排序",
+      "enabled": "启用状态",
+      "create_time": "创建时间"
+    },
+    "search": {
+      "code": "供应商编码",
+      "name": "供应商名称",
+      "supplier_type": "供应商类型",
+      "cooperation_status": "合作状态",
+      "enabled": "启用状态",
+      "placeholder": {
+        "code": "请输入供应商编码",
+        "name": "请输入供应商名称",
+        "supplier_type": "请选择供应商类型",
+        "cooperation_status": "请选择合作状态",
+        "enabled": "请选择启用状态"
+      }
+    }
+  },
+  "form": {
+    "id": "ID",
+    "code": "供应商编码",
+    "name": "供应商名称",
+    "supplier_type": "供应商类型",
+    "contact_person": "联系人",
+    "contact_phone": "联系电话",
+    "bank_name": "开户行",
+    "bank_account": "银行账号",
+    "settlement_cycle": "结算周期",
+    "supply_categories": "供货品类",
+    "cooperation_status": "合作状态",
+    "sort": "排序",
+    "enabled": "启用状态",
+    "remark": "备注",
+    "placeholder": {
+      "code": "请输入供应商编码(同租户内唯一)",
+      "name": "请输入供应商名称",
+      "supplier_type": "请选择供应商类型",
+      "contact_person": "请输入联系人姓名",
+      "contact_phone": "请输入联系电话",
+      "bank_name": "请输入开户行名称",
+      "bank_account": "请输入银行账号",
+      "supply_categories": "请输入供货品类描述",
+      "remark": "请输入备注"
+    }
+  }
+}

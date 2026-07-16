@@ -1,0 +1,30 @@
+/runtime
+/.idea
+/.vscode
+/vendor
+*.log
+.env
+/tests/tmp
+/tests/.phpunit.result.cache
+install.lock
+.rnd
+
+
+# 忽略 public目录下除了favicon.ico,logo.png之外的内容
+public/*
+!public/favicon.ico
+!public/logo.png
+!public/upload/logo.png
+
+# 忽略 plugin目录下除了example,demo除外
+plugin/*
+!plugin/example/
+!plugin/demo/
+
+
+
+
+
+
+
+

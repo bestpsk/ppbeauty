@@ -1,0 +1,12 @@
+import BaseService from '#/api/core/base';
+import { requestClient } from '#/api/request';
+
+const baseUrl = '/member/customer-visit';
+
+export const CustomerVisitService = {
+  ...BaseService({ baseUrl }),
+
+  list(args?: Record<string, any>): Promise<any> {
+    return requestClient.get(baseUrl, { params: args });
+  },
+};

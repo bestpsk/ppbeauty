@@ -1,0 +1,108 @@
+<?php
+declare(strict_types=1);
+
+namespace app\adminapi\validate\member\card;
+
+use core\foundation\base\BaseValidate;
+
+class CardDefinitionValidate extends BaseValidate
+{
+    protected array $rules = [
+        'card_type'              => 'required|in:1,2,3,4',
+        'card_name'              => 'required|max:50',
+        'card_code'              => 'nullable|string|max:50',
+        'card_icon'              => 'nullable|string|max:255',
+        'sale_price'             => 'required|numeric|min:0',
+        'original_price'         => 'nullable|numeric|min:0',
+        'valid_days'             => 'nullable|integer|min:0',
+        'expire_type'            => 'nullable|in:1,2,3',
+        'expire_months'          => 'nullable|integer|min:0',
+        'expire_date'            => 'nullable|date',
+        'discount_rate'          => 'nullable|numeric|min:0|max:1',
+        'min_recharge_limit'     => 'nullable|numeric|min:0',
+        'bonus_rule'             => 'nullable|array',
+        'auto_activate'          => 'nullable|in:0,1',
+        'allow_transfer'         => 'nullable|in:0,1',
+        'is_modifiable'          => 'nullable|in:0,1',
+        'is_limit_once'          => 'nullable|in:0,1',
+        'is_expire_invalid'      => 'nullable|in:0,1',
+        'is_prohibit_discount_modify' => 'nullable|in:0,1',
+        'is_add_new_item_forbidden'   => 'nullable|in:0,1',
+        'is_gift_forbidden'      => 'nullable|in:0,1',
+        'use_rule_type'          => 'nullable|in:1,2,3',
+        'max_use_count'          => 'nullable|integer|min:0',
+        'use_interval'           => 'nullable|integer|min:0',
+        'project_bind_type'      => 'nullable|in:1,2,3',
+        'sale_department_ids'    => 'nullable|array',
+        'consume_department_ids' => 'nullable|array',
+        'sale_store_ids'         => 'nullable|array',
+        'consume_store_ids'      => 'nullable|array',
+        'description'            => 'nullable|string',
+        'sort'                   => 'nullable|integer',
+        'enabled'                => 'required|in:0,1',
+        'online_time'            => 'nullable|integer',
+        'offline_time'           => 'nullable|integer',
+        'remark'                 => 'nullable|string|max:500',
+        'items'                  => 'nullable|array',
+    ];
+
+    protected array $messages = [
+        'card_type.required'         => '卡类型必须填写',
+        'card_type.in'               => '卡类型只能是:1充值卡 2疗程卡 3套餐卡 4时效卡',
+        'card_name.required'         => '卡种名称必须填写',
+        'card_name.max'              => '卡种名称最多不能超过50个字符',
+        'sale_price.required'        => '售卖价格必须填写',
+        'sale_price.numeric'         => '售卖价格必须是数字',
+        'sale_price.min'             => '售卖价格不能为负数',
+        'original_price.numeric'     => '原价必须是数字',
+        'original_price.min'         => '原价不能为负数',
+        'valid_days.integer'         => '有效期天数必须是整数',
+        'discount_rate.numeric'      => '折扣率必须是数字',
+        'discount_rate.min'          => '折扣率不能为负数',
+        'discount_rate.max'          => '折扣率不能超过1',
+        'min_recharge_limit.numeric' => '最小充值限额必须是数字',
+        'min_recharge_limit.min'     => '最小充值限额不能为负数',
+        'auto_activate.in'           => '自动激活只能是:0否 1是',
+        'allow_transfer.in'          => '允许转赠只能是:0否 1是',
+        'is_modifiable.in'           => '是否可修改只能是:0否 1是',
+        'is_limit_once.in'           => '是否限购1次只能是:0否 1是',
+        'is_expire_invalid.in'       => '过期是否作废只能是:0否 1是',
+        'is_prohibit_discount_modify.in'  => '禁止修改折扣只能是:0否 1是',
+        'is_add_new_item_forbidden.in'    => '禁止添加新项只能是:0否 1是',
+        'is_gift_forbidden.in'       => '是否禁止赠送只能是:0否 1是',
+        'use_rule_type.in'           => '使用规则只能是:1不限次数 2限总次数 3限频率',
+        'project_bind_type.in'       => '项目绑定类型只能是:1单选 2多选 3全店通用',
+        'expire_type.in'             => '过期类型只能是:1固定日期 2开卡后计算 3不限制',
+        'expire_date.date'           => '过期日期格式不正确',
+        'enabled.required'           => '启用状态必须填写',
+        'enabled.in'                 => '启用状态只能是:0禁用 1启用',
+        'remark.max'                 => '备注最多不能超过500个字符',
+    ];
+
+    protected array $scenes = [
+        'store'  => [
+            'card_type', 'card_name', 'card_code', 'card_icon', 'sale_price', 'original_price',
+            'valid_days', 'expire_type', 'expire_months', 'expire_date',
+            'discount_rate', 'min_recharge_limit', 'bonus_rule',
+            'auto_activate', 'allow_transfer',
+            'is_modifiable', 'is_limit_once', 'is_expire_invalid',
+            'is_prohibit_discount_modify', 'is_add_new_item_forbidden',
+            'is_gift_forbidden',
+            'use_rule_type', 'max_use_count', 'use_interval', 'project_bind_type',
+            'sale_department_ids', 'consume_department_ids', 'sale_store_ids', 'consume_store_ids',
+            'description', 'sort', 'enabled', 'online_time', 'offline_time', 'remark', 'items',
+        ],
+        'update' => [
+            'card_name', 'card_code', 'card_icon', 'sale_price', 'original_price',
+            'valid_days', 'expire_type', 'expire_months', 'expire_date',
+            'discount_rate', 'min_recharge_limit', 'bonus_rule',
+            'auto_activate', 'allow_transfer',
+            'is_modifiable', 'is_limit_once', 'is_expire_invalid',
+            'is_prohibit_discount_modify', 'is_add_new_item_forbidden',
+            'is_gift_forbidden',
+            'use_rule_type', 'max_use_count', 'use_interval', 'project_bind_type',
+            'sale_department_ids', 'consume_department_ids', 'sale_store_ids', 'consume_store_ids',
+            'description', 'sort', 'enabled', 'online_time', 'offline_time', 'remark', 'items',
+        ],
+    ];
+}

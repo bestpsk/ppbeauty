@@ -1,0 +1,43 @@
+{
+  "title": "耗料配置",
+  "table": {
+    "columns": {
+      "service_id": "所属项目",
+      "product_name": "产品名称",
+      "dosage": "消耗数量",
+      "product_unit": "单位",
+      "product_stock": "当前库存",
+      "product_cost_price": "成本价",
+      "is_required": "是否必需",
+      "enabled": "启用状态",
+      "sort": "排序",
+      "create_time": "创建时间"
+    },
+    "search": {
+      "service_id": "所属项目",
+      "is_required": "是否必需",
+      "enabled": "启用状态",
+      "placeholder": {
+        "service_id": "请选择项目",
+        "is_required": "请选择必需状态",
+        "enabled": "请选择启用状态"
+      }
+    }
+  },
+  "form": {
+    "id": "ID",
+    "service_id": "所属项目",
+    "product_id": "关联产品",
+    "dosage": "消耗数量",
+    "is_required": "是否必需",
+    "sort": "排序",
+    "enabled": "启用状态",
+    "remark": "备注",
+    "placeholder": {
+      "service_id": "请选择项目",
+      "product_id": "请选择产品",
+      "dosage": "请输入消耗数量",
+      "remark": "如：仅限干性皮肤"
+    }
+  }
+}

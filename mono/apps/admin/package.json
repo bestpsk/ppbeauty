@@ -1,0 +1,57 @@
+{
+  "name": "@madong/admin",
+  "version": "5.7.0",
+  "homepage": "https://vben.pro",
+  "bugs": "https://gitee.com/motion-code/madong/issues",
+  "repository": {
+    "type": "git",
+    "url": "https://gitee.com/motion-code/madong",
+    "directory": "apps/admin"
+  },
+  "license": "MIT",
+  "author": {
+    "name": "madong",
+    "email": "405784684@qq.com",
+    "url": "https://madong.tech"
+  },
+  "type": "module",
+  "scripts": {
+    "build": "pnpm vite build --mode production",
+    "build:analyze": "pnpm vite build --mode analyze",
+    "dev": "pnpm vite --mode development",
+    "preview": "vite preview",
+    "typecheck": "vue-tsc --noEmit --skipLibCheck"
+  },
+  "imports": {
+    "#/*": "./src/*"
+  },
+  "dependencies": {
+    "@madong/visual-form": "workspace:*",
+    "@vben/access": "workspace:*",
+    "@vben/common-ui": "workspace:*",
+    "@vben/constants": "workspace:*",
+    "@vben/hooks": "workspace:*",
+    "@vben/icons": "workspace:*",
+    "@vben/layouts": "workspace:*",
+    "@vben/locales": "workspace:*",
+    "@vben/plugins": "workspace:*",
+    "@vben/preferences": "workspace:*",
+    "@vben/request": "workspace:*",
+    "@vben/stores": "workspace:*",
+    "@vben/styles": "workspace:*",
+    "@vben/types": "workspace:*",
+    "@vben/utils": "workspace:*",
+    "@vueuse/core": "catalog:",
+    "dayjs": "catalog:",
+    "element-plus": "catalog:",
+    "lucide-vue-next": "catalog:",
+    "pinia": "catalog:",
+    "pinyin-pro": "^3.28.1",
+    "vue": "catalog:",
+    "vue-router": "catalog:"
+  },
+  "devDependencies": {
+    "sortablejs": "catalog:",
+    "unplugin-element-plus": "catalog:"
+  }
+}
