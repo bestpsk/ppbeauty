@@ -44,7 +44,7 @@ class PrintSetting extends BaseModel
         'cash'         => '现金消费',
         'open_card'    => '开卡',
         'recharge'     => '充值划卡',
-        'card_consume' => '耗卡核销',
+        'card_consume' => '卡项消耗',
         'repay'        => '还款',
     ];
 

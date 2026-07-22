@@ -37,11 +37,18 @@ class DataPermissionScope implements Scope
     protected array $dataScopes = [];
 
     /**
-     * 权限数据列表
+     * 权限数据列表（部门ID）
      *
      * @var array
      */
     protected array $dataAuths = [];
+
+    /**
+     * 权限门店列表（门店ID）
+     *
+     * @var array
+     */
+    protected array $storeAuths = [];
 
     /**
      * 当前用户ID
@@ -49,6 +56,13 @@ class DataPermissionScope implements Scope
      * @var int|string|null
      */
     protected null|int|string $currentUserId = null;
+
+    /**
+     * 当前用户的归属门店ID
+     *
+     * @var int|string|null
+     */
+    protected null|int|string $userStoreId = null;
 
     /**
      * 是否为超级管理员
@@ -88,6 +102,7 @@ class DataPermissionScope implements Scope
 
         $this->currentUserId = $admin->id ?? 0;
         $this->isSuperAdmin  = $admin->isSuperAdmin();
+        $this->userStoreId   = $admin->store_id ?? null;
 
         // 如果是超级管理员，直接返回
         if ($this->isSuperAdmin) {
@@ -106,8 +121,9 @@ class DataPermissionScope implements Scope
      */
     protected function mergeRolePermissions($roles): void
     {
-        $allScopes  = [];
-        $allDeptIds = [];
+        $allScopes   = [];
+        $allDeptIds  = [];
+        $allStoreIds = [];
 
         foreach ($roles as $role) {
             // 获取角色的数据权限类型
@@ -119,11 +135,14 @@ class DataPermissionScope implements Scope
 
             // 获取角色的数据权限部门
             if ($scope == DataPermission::CUSTOM->value) {
-                $deptIds    = $role->scopes()->pluck('id')->toArray();
-                $allDeptIds = array_merge($allDeptIds, $deptIds);
+                $deptIds     = $role->scopes()->pluck('id')->toArray();
+                $allDeptIds  = array_merge($allDeptIds, $deptIds);
+                // 获取自定义门店列表
+                $storeIds    = $role->scopeStores()->pluck('id')->toArray();
+                $allStoreIds = array_merge($allStoreIds, $storeIds);
             } elseif ($scope == DataPermission::CURRENT_DEPT->value) {
-                $deptIds    = $role->depts()->pluck('id')->toArray();
-                $allDeptIds = array_merge($allDeptIds, $deptIds);
+                $deptIds     = $role->depts()->pluck('id')->toArray();
+                $allDeptIds  = array_merge($allDeptIds, $deptIds);
             } elseif ($scope == DataPermission::CURRENT_DEPT_WITH_CHILDREN->value) {
                 // 实现获取部门及子部门的逻辑
                 $deptIds    = $this->getDeptAndChildrenIds($role->depts()->pluck('id')->toArray());
@@ -132,13 +151,15 @@ class DataPermissionScope implements Scope
         }
 
         // 去重
-        $this->dataScopes = array_unique($allScopes);
-        $this->dataAuths  = array_unique($allDeptIds);
+        $this->dataScopes  = array_unique($allScopes);
+        $this->dataAuths   = array_unique($allDeptIds);
+        $this->storeAuths  = array_unique($allStoreIds);
 
         // 如果有任何一个角色有全部权限，则用户拥有全部权限
         if (in_array(DataPermission::ALL->value, $this->dataScopes)) {
             $this->dataScopes = [DataPermission::ALL->value];
             $this->dataAuths  = [];
+            $this->storeAuths = [];
         }
     }
 
@@ -177,24 +198,44 @@ class DataPermissionScope implements Scope
      */
     protected function applyDataAuthority(Builder $builder, Model $model): void
     {
-        $hasDeptField      = $model->isFillable('dept_id');
-        $hasCreatedByField = $model->isFillable('created_by'); // 检查模型是否有created_by字段
+        $hasDeptField       = $model->isFillable('dept_id');
+        $hasCreatedByField  = $model->isFillable('created_by');
+        $hasStoreIdField    = $model->isFillable('store_id');
+        $hasBelongStoreField = $model->isFillable('belong_store_id');
+        $storeField = $hasBelongStoreField ? 'belong_store_id' : ($hasStoreIdField ? 'store_id' : null);
 
-        // 只有当模型既没有dept_id字段也没有created_by字段时，才跳过权限检查
-        if (!$hasDeptField && !$hasCreatedByField) {
+        // 只有当模型既没有dept_id、created_by、也没有门店字段时，才跳过权限检查
+        if (!$hasDeptField && !$hasCreatedByField && !$storeField) {
             return;
         }
 
         // 构建查询条件
-        $builder->where(function ($query) use ($model, $hasDeptField, $hasCreatedByField) {
+        $builder->where(function ($query) use ($model, $hasDeptField, $hasCreatedByField, $storeField) {
             $hasCondition = false;
 
             foreach ($this->dataScopes as $scope) {
                 switch ($scope) {
                     case DataPermission::CUSTOM->value:
+                        // 自定义门店权限
+                        if ($storeField && !empty($this->storeAuths)) {
+                            $query->orWhereIn($storeField, $this->storeAuths);
+                            $hasCondition = true;
+                        }
+                        // 自定义部门权限
+                        if ($hasDeptField && !empty($this->dataAuths)) {
+                            $query->orWhereIn('dept_id', $this->dataAuths);
+                            $hasCondition = true;
+                        }
+                        break;
+
                     case DataPermission::CURRENT_DEPT->value:
                     case DataPermission::CURRENT_DEPT_WITH_CHILDREN->value:
-                        // 只有当模型有dept_id字段且有权限数据时，才应用部门权限过滤
+                        // 门店维度：限制到用户归属门店
+                        if ($storeField && $this->userStoreId) {
+                            $query->orWhere($storeField, $this->userStoreId);
+                            $hasCondition = true;
+                        }
+                        // 部门维度
                         if ($hasDeptField && !empty($this->dataAuths)) {
                             $query->orWhereIn('dept_id', $this->dataAuths);
                             $hasCondition = true;
@@ -202,7 +243,6 @@ class DataPermissionScope implements Scope
                         break;
 
                     case DataPermission::SELF->value:
-                        // 只有当模型有created_by字段且当前用户ID存在时，才应用创建者权限过滤
                         if ($hasCreatedByField && $this->currentUserId) {
                             $query->orWhere('created_by', $this->currentUserId);
                             $hasCondition = true;
@@ -210,12 +250,17 @@ class DataPermissionScope implements Scope
                         break;
 
                     case DataPermission::HYBRID->value:
-                        // 部门权限过滤（只有当模型有dept_id字段且有权限数据时）
+                        // 部门权限
                         if ($hasDeptField && !empty($this->dataAuths)) {
                             $query->orWhereIn('dept_id', $this->dataAuths);
                             $hasCondition = true;
                         }
-                        // 创建者权限过滤（只有当模型有created_by字段且当前用户ID存在时）
+                        // 门店权限
+                        if ($storeField && $this->userStoreId) {
+                            $query->orWhere($storeField, $this->userStoreId);
+                            $hasCondition = true;
+                        }
+                        // 创建者权限
                         if ($hasCreatedByField && $this->currentUserId) {
                             $query->orWhere('created_by', $this->currentUserId);
                             $hasCondition = true;

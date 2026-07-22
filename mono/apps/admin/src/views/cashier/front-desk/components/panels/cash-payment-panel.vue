@@ -32,20 +32,26 @@ import {
   FileCheck,
   FileText,
   LayoutGrid,
+  MessageSquare,
   PencilLine,
   PieChart,
   Plus,
   Printer,
+  ScanLine,
   Ticket,
   Trash2,
   User,
   UserRound,
   Wallet,
+  Wrench,
   X,
 } from 'lucide-vue-next';
 
 import { CashierOrderService } from '#/api/cashier/order';
 import { requestClient } from '#/api/request';
+import { StoreService } from '#/api/system/store';
+import { useSiteConfigStore } from '#/store/modules/site-config';
+import { useStoreStore } from '#/store/modules/store';
 import PrintReceiptDialog from '../PrintReceiptDialog.vue';
 
 // ===== Props & Emits =====
@@ -63,6 +69,35 @@ const emit = defineEmits<{
   (e: 'order-pending'): void;
   (e: 'order-updated', res: any): void;
 }>();
+
+const storeStore = useStoreStore();
+const siteConfigStore = useSiteConfigStore();
+const currentStoreInfo = ref<any>({});
+
+// 加载当前门店详情（地址、电话等）
+const loadCurrentStoreInfo = async () => {
+  const storeId = storeStore.currentStoreId;
+  if (!storeId) {
+    currentStoreInfo.value = {};
+    return;
+  }
+  try {
+    const res = (await StoreService.get(storeId)) as any;
+    currentStoreInfo.value = res?.data ?? res ?? {};
+  } catch (e) {
+    console.error('加载门店详情失败', e);
+    currentStoreInfo.value = {};
+  }
+};
+
+// 当前门店变化时重新加载门店详情
+watch(
+  () => storeStore.currentStoreId,
+  () => {
+    loadCurrentStoreInfo();
+  },
+  { immediate: true },
+);
 
 // ===== 编辑模式：加载订单回填 =====
 const editOrderData = ref<any>(null);
@@ -162,7 +197,7 @@ const calcJustCalculated = ref(false);
 // ===== 结算信息 =====
 const discount = ref(100);
 const paidAmount = ref(0);
-const paymentMethod = ref('wechat');
+const paymentMethod = ref('cash');
 const voucherNo = ref('');
 const remark = ref('');
 const consultantId = ref<any>(null);
@@ -694,13 +729,27 @@ const calculateDepartmentPerformance = () => {
 
 // ===== 更新业绩数据 =====
 const updatePerformanceData = () => {
+  // 编辑模式下查找保存的业绩数据
+  const findSavedPerf = (type: string, key: string, keyVal: string) =>
+    props.mode === 'edit'
+      ? (itemPerformances.value || []).find(
+          (ip: any) => ip.type === type && String(ip[key]) === String(keyVal),
+        )
+      : null;
+
   const servicePersonData = calculateServicePersonPerformance();
   servicePersonPerformance.value = servicePersonData.map((p) => {
     const existing = (servicePersonPerformance.value || []).find(
       (ep: any) => String(ep.employeeId) === String(p.employeeId),
     );
+    const saved = findSavedPerf('servicePerson', 'employeeId', p.employeeId);
+    const savedConsumption = saved ? saved.consumption : null;
+    const consumption = savedConsumption !== null && savedConsumption !== undefined
+      ? savedConsumption
+      : (p.consumption || 0);
     const result: any = {
       ...p,
+      consumption,
       ratio: existing?.isRatioModified
         ? existing.ratio
         : p.salesPerformance > 0
@@ -718,7 +767,7 @@ const updatePerformanceData = () => {
         salesPerformance: p.salesPerformance || 0,
         commissionablePerformance: p.commissionablePerformance || 0,
         performanceWage: existing?.performanceWage || 0,
-        consumption: p.consumption || 0,
+        consumption,
         manualWage: existing?.manualWage || 0,
         projectCount: p.projectCount || 0,
         personCount: existing?._original?.personCount,
@@ -737,8 +786,14 @@ const updatePerformanceData = () => {
     const existing = (managerPerformance.value || []).find(
       (ep: any) => String(ep.employeeId) === String(p.employeeId),
     );
+    const saved = findSavedPerf('manager', 'employeeId', p.employeeId);
+    const savedConsumption = saved ? saved.consumption : null;
+    const consumption = savedConsumption !== null && savedConsumption !== undefined
+      ? savedConsumption
+      : (p.consumption || 0);
     const result: any = {
       ...p,
+      consumption,
       ratio: existing?.isRatioModified
         ? existing.ratio
         : p.salesPerformance > 0
@@ -756,7 +811,7 @@ const updatePerformanceData = () => {
         salesPerformance: p.salesPerformance || 0,
         commissionablePerformance: p.commissionablePerformance || 0,
         performanceWage: existing?.performanceWage || 0,
-        consumption: p.consumption || 0,
+        consumption,
         manualWage: existing?.manualWage || 0,
         projectCount: p.projectCount || 0,
         personCount: existing?._original?.personCount,
@@ -775,14 +830,20 @@ const updatePerformanceData = () => {
     const existing = (departmentPerformance.value || []).find(
       (ep: any) => String(ep.departmentId) === String(p.departmentId),
     );
+    const saved = findSavedPerf('department', 'departmentId', p.departmentId);
+    const savedConsumption = saved ? saved.consumption : null;
+    const consumption = savedConsumption !== null && savedConsumption !== undefined
+      ? savedConsumption
+      : (p.consumption || 0);
     const result: any = {
       ...p,
+      consumption,
       _original: {
         ratio: p.ratio || 0,
         salesPerformance: p.salesPerformance || 0,
         commissionablePerformance: p.commissionablePerformance || 0,
         performanceWage: p.performanceWage || 0,
-        consumption: p.consumption || 0,
+        consumption,
         projectCount: p.projectCount || 0,
       },
     };
@@ -1846,6 +1907,7 @@ const employeesGroupedByPosition = computed(() => {
     const positionName =
       emp.positionName ||
       emp.post_name ||
+      emp.main_post_name ||
       emp.posts?.[0]?.name ||
       '未分配职位';
     if (!groups[positionName]) groups[positionName] = [];
@@ -1954,7 +2016,7 @@ const openEmployeeSelector = (
 
 const openBatchEmployeeSelector = (selectorType: 'manager' | 'servicePerson') => {
   currentEmployeeTarget.value = null;
-  currentEmployeeTargetType.value = null;
+  currentEmployeeTargetType.value = 'project';
   currentSelectorType.value = selectorType;
   const allEmployeeIds = new Set<any>();
   selectedProjects.value.forEach((project) => {
@@ -2168,7 +2230,27 @@ const handleCalcKeydown = (e: KeyboardEvent) => {
 
 // ===== 打印小票 =====
 const printStoreName = computed(() => {
-  return '美容院';
+  const enterpriseName = siteConfigStore.getCurrentConfig().title || '';
+  const currentStore = storeStore.storeOptions.find(
+    (item) => String(item.value) === String(storeStore.currentStoreId),
+  );
+  const storeName = currentStore?.label || '';
+
+  if (enterpriseName && storeName) {
+    return `${enterpriseName}（${storeName}）`;
+  }
+  return enterpriseName || storeName || '美容院';
+});
+
+const printStoreAddress = computed(() => {
+  const info = currentStoreInfo.value || {};
+  return [info.province, info.city, info.district, info.address]
+    .filter(Boolean)
+    .join('') || '';
+});
+
+const printStorePhone = computed(() => {
+  return currentStoreInfo.value?.contact_phone || '';
 });
 
 const printOrderNo = computed(() => {
@@ -2195,15 +2277,18 @@ const printItems = computed(() => {
       id: `project-${p.id}`,
       name: p.project_name || p.projectName || p.name || '未命名项目',
       quantity: 1,
-      price: p.price || p.accountPrice || p.totalPrice || 0,
+      originalPrice: p.unitPrice || p.standard_price || p.price || 0,
+      price: p.accountPrice || p.totalPrice || p.price || 0,
     });
   });
   selectedProducts.value.forEach((p: any) => {
+    const quantity = p.quantity || 1;
     items.push({
       id: `product-${p.id}`,
       name: p.product_name || p.productName || p.name || '未命名产品',
-      quantity: p.quantity || 1,
-      price: (p.price || p.totalPrice || 0) * (p.quantity || 1),
+      quantity,
+      originalPrice: p.unitPrice || p.sale_price || p.price || 0,
+      price: p.accountPrice || p.totalPrice || p.price || 0,
     });
   });
   return items;
@@ -2211,12 +2296,12 @@ const printItems = computed(() => {
 
 const printPaymentMethodName = computed(() => {
   const methods: Record<string, string> = {
+    cash: '现金',
     wechat: '微信',
     alipay: '支付宝',
-    card: '刷卡',
-    cash: '现金',
-    group: '团购',
-    other: '其他',
+    bank: '银行卡',
+    combined: '组合支付',
+    group_buy: '团购',
   };
   return methods[paymentMethod.value] || paymentMethod.value || '现金';
 });
@@ -2231,6 +2316,8 @@ const printServicePersonNames = computed(() => {
 
 const getReceiptData = () => ({
   storeName: printStoreName.value,
+  storeAddress: printStoreAddress.value,
+  storePhone: printStorePhone.value,
   orderNo: printOrderNo.value,
   orderDate: printOrderDate.value,
   printTime: printOrderDate.value,
@@ -2252,8 +2339,6 @@ const openPrintDialog = () => {
 };
 
 // ===== 提交 =====
-const getConsumeTypeName = () => '付款消费';
-
 const buildOrderData = () => {
   const items: any[] = [];
 
@@ -2354,8 +2439,9 @@ const buildOrderData = () => {
     customer_id: props.customerId || null,
     customer_name: props.customer?.real_name || props.customer?.name || null,
     customer_phone: props.customer?.phone || null,
+    store_id: storeStore.currentStoreId || null,
     voucher_no: voucherNo.value,
-    consume_type: getConsumeTypeName(),
+    consume_type: 'cash',
     total_amount: totalAmount.value,
     discount: discount.value || 100,
     receivable_amount: receivableAmount.value,
@@ -2466,7 +2552,7 @@ const handleReset = () => {
   selectedProducts.value = [];
   discount.value = 100;
   paidAmount.value = 0;
-  paymentMethod.value = 'wechat';
+  paymentMethod.value = 'cash';
   voucherNo.value = '';
   remark.value = '';
   consultantId.value = null;
@@ -2578,8 +2664,16 @@ watch(
         <ElCard class="selection-card" shadow="hover">
           <template #header>
             <div class="card-header">
-              <span>服务项目</span>
+              <span class="card-title"><Wrench style="width: 16px; height: 16px" /> 服务项目</span>
               <div class="card-buttons">
+                <ElButton v-if="combinedItems.length >= 2" size="small" @click="openBatchEmployeeSelector('servicePerson')">
+                  <UserRound style="width: 14px; height: 14px" />
+                  批量服务人
+                </ElButton>
+                <ElButton v-if="combinedItems.length >= 2" size="small" @click="openBatchEmployeeSelector('manager')">
+                  <UserRound style="width: 14px; height: 14px" />
+                  批量管理人
+                </ElButton>
                 <ElButton type="success" size="small" @click="openProductSelector">
                   <Plus style="width: 14px; height: 14px; margin-right: 4px" />
                   添加产品
@@ -2593,167 +2687,169 @@ watch(
           </template>
 
           <div class="selected-list">
-            <ElTable v-loading="dataLoading" :data="combinedItems" size="small" :show-header="true">
-              <template #empty>
-                <ElEmpty description="暂无数据" :image-size="60" />
-              </template>
-              <ElTableColumn label="名称" min-width="100">
-                <template #default="{ row }">
-                  <span class="item-name">{{
-                    row.project_name || row.projectName || row.product_name || row.productName || row.name
-                  }}</span>
-                </template>
-              </ElTableColumn>
-              <ElTableColumn label="类别" width="60">
-                <template #default="{ row }">
-                  <ElTag :type="isProject(row) ? 'primary' : 'success'" size="small">
-                    {{ isProject(row) ? '项目' : '产品' }}
-                  </ElTag>
-                </template>
-              </ElTableColumn>
-              <ElTableColumn label="次数" width="90">
-                <template #default="{ row }">
-                  <ElInputNumber
-                    v-model="row.quantity"
-                    :min="1"
-                    :precision="0"
-                    size="small"
-                    controls-position="right"
-                    style="width: 100%"
-                    @focus="selectAllOnFocus"
-                    @change="
-                      isProject(row)
-                        ? calculateProjectAmounts(row, 'quantity', row.quantity)
-                        : calculateProductAmounts(row, 'quantity', row.quantity)
-                    "
-                  />
-                </template>
-              </ElTableColumn>
-              <ElTableColumn label="单价" width="85">
-                <template #default="{ row }">
-                  <ElInputNumber
-                    v-model="row.unitPrice"
-                    :min="0"
-                    size="small"
-                    controls-position="right"
-                    style="width: 100%"
-                    @focus="selectAllOnFocus"
-                    @change="
-                      isProject(row)
-                        ? calculateProjectAmounts(row, 'unitPrice', row.unitPrice)
-                        : calculateProductAmounts(row, 'unitPrice', row.unitPrice)
-                    "
-                  />
-                </template>
-              </ElTableColumn>
-              <ElTableColumn label="总价" width="95">
-                <template #default="{ row }">
-                  <ElInputNumber
-                    v-model="row.totalPrice"
-                    :min="0"
-                    size="small"
-                    controls-position="right"
-                    style="width: 100%"
-                    @focus="selectAllOnFocus"
-                    @change="
-                      isProject(row)
-                        ? calculateProjectAmounts(row, 'totalPrice', row.totalPrice)
-                        : calculateProductAmounts(row, 'totalPrice', row.totalPrice)
-                    "
-                  />
-                </template>
-              </ElTableColumn>
-              <ElTableColumn label="入账价" width="90">
-                <template #default="{ row }">
-                  <ElInputNumber
-                    v-model="row.accountPrice"
-                    :min="0"
-                    size="small"
-                    controls-position="right"
-                    style="width: 100%"
-                    @focus="selectAllOnFocus"
-                    @change="(val: any) => handleAccountPriceChange(row, val)"
-                  />
-                </template>
-              </ElTableColumn>
-              <ElTableColumn v-if="combinedItems.length > 0" label="耗卡" width="90">
-                <template #default="{ row }">
-                  <ElInputNumber
-                    v-model="row.cardConsumption"
-                    :min="0"
-                    size="small"
-                    controls-position="right"
-                    style="width: 100%"
-                    @focus="selectAllOnFocus"
-                    @change="
-                      isProject(row)
-                        ? calculateProjectAmounts(row, 'cardConsumption', row.cardConsumption)
-                        : calculateProductAmounts(row, 'cardConsumption', row.cardConsumption)
-                    "
-                  />
-                </template>
-              </ElTableColumn>
-              <ElTableColumn label="服务人" min-width="120">
-                <template #header>
-                  <div class="header-with-button">
-                    <span>服务人</span>
-                    <ElButton type="primary" size="small" text @click.stop="openBatchEmployeeSelector('servicePerson')">
-                      批量
-                    </ElButton>
+            <ElEmpty v-if="combinedItems.length === 0" description="暂无数据" :image-size="60" />
+            <div v-else class="selected-item-list">
+              <div
+                v-for="row in combinedItems"
+                :key="row.uniqueId || row.id"
+                class="selected-item-card"
+                :class="{ 'is-project': isProject(row) }"
+              >
+                <!-- 头部：类型图标 + 名称 + 类别标签 + 删除 -->
+                <div class="selected-item-header">
+                  <div class="selected-item-title">
+                    <div
+                      class="item-type-icon"
+                      :style="{
+                        backgroundColor: isProject(row)
+                          ? 'var(--el-color-primary-light-8)'
+                          : 'var(--el-color-success-light-8)',
+                        color: isProject(row) ? 'var(--el-color-primary)' : 'var(--el-color-success)',
+                      }"
+                    >
+                      <component
+                        :is="isProject(row) ? UserRound : FileCheck"
+                        style="width: 16px; height: 16px"
+                      />
+                    </div>
+                    <span class="item-name-text">
+                      {{
+                        row.project_name ||
+                        row.projectName ||
+                        row.product_name ||
+                        row.productName ||
+                        row.name
+                      }}
+                    </span>
+                    <ElTag :type="isProject(row) ? 'primary' : 'success'" size="small" effect="light">
+                      {{ isProject(row) ? '项目' : '产品' }}
+                    </ElTag>
                   </div>
-                </template>
-                <template #default="{ row }">
-                  <ElButton
-                    size="small"
-                    text
-                    type="primary"
-                    @click="openEmployeeSelector(row, isProject(row) ? 'project' : 'product', 'servicePerson')"
-                  >
-                    {{
-                      row.employeeIds && row.employeeIds.length > 0
-                        ? getEmployeeNames(row.employeeIds)
-                        : '选择'
-                    }}
-                  </ElButton>
-                </template>
-              </ElTableColumn>
-              <ElTableColumn label="管理人" min-width="120">
-                <template #header>
-                  <div class="header-with-button">
-                    <span>管理人</span>
-                    <ElButton type="primary" size="small" text @click.stop="openBatchEmployeeSelector('manager')">
-                      批量
-                    </ElButton>
-                  </div>
-                </template>
-                <template #default="{ row }">
-                  <ElButton
-                    size="small"
-                    text
-                    type="primary"
-                    @click="openEmployeeSelector(row, isProject(row) ? 'project' : 'product', 'manager')"
-                  >
-                    {{
-                      row.managerIds && row.managerIds.length > 0
-                        ? getEmployeeNames(row.managerIds)
-                        : '选择'
-                    }}
-                  </ElButton>
-                </template>
-              </ElTableColumn>
-              <ElTableColumn label="操作" width="50">
-                <template #default="{ row }">
                   <ElButton
                     type="danger"
                     size="small"
-                    text
+                    link
                     @click="isProject(row) ? removeProject(row.id) : removeProduct(row.id)"
                   >
-                    <Trash2 style="width: 14px; height: 14px" />
+                    <Trash2 style="width: 16px; height: 16px" />
                   </ElButton>
-                </template>
-              </ElTableColumn>
-            </ElTable>
+                </div>
+
+                <!-- 中部：数量/单价/总价/入账价/耗卡 -->
+                <div class="selected-item-fields">
+                  <div class="field-item">
+                    <span class="field-label">次数</span>
+                    <ElInputNumber
+                      v-model="row.quantity"
+                      :min="1"
+                      :precision="0"
+                      :controls="true"
+                      controls-position="right"
+                      size="small"
+                      class="field-input quantity-input"
+                      @focus="selectAllOnFocus"
+                      @change="
+                        isProject(row)
+                          ? calculateProjectAmounts(row, 'quantity', row.quantity)
+                          : calculateProductAmounts(row, 'quantity', row.quantity)
+                      "
+                    />
+                  </div>
+                  <div class="field-item">
+                    <span class="field-label">单价</span>
+                    <ElInputNumber
+                      v-model="row.unitPrice"
+                      :min="0"
+                      :precision="2"
+                      :controls="false"
+                      size="small"
+                      class="field-input"
+                      @focus="selectAllOnFocus"
+                      @change="
+                        isProject(row)
+                          ? calculateProjectAmounts(row, 'unitPrice', row.unitPrice)
+                          : calculateProductAmounts(row, 'unitPrice', row.unitPrice)
+                      "
+                    />
+                  </div>
+                  <div class="field-item">
+                    <span class="field-label">总价</span>
+                    <ElInputNumber
+                      v-model="row.totalPrice"
+                      :min="0"
+                      :precision="2"
+                      :controls="false"
+                      size="small"
+                      class="field-input"
+                      @focus="selectAllOnFocus"
+                      @change="
+                        isProject(row)
+                          ? calculateProjectAmounts(row, 'totalPrice', row.totalPrice)
+                          : calculateProductAmounts(row, 'totalPrice', row.totalPrice)
+                      "
+                    />
+                  </div>
+                  <div class="field-item">
+                    <span class="field-label">入账价</span>
+                    <ElInputNumber
+                      v-model="row.accountPrice"
+                      :min="0"
+                      :precision="2"
+                      :controls="false"
+                      size="small"
+                      class="field-input"
+                      @focus="selectAllOnFocus"
+                      @change="(val: any) => handleAccountPriceChange(row, val)"
+                    />
+                  </div>
+                  <div class="field-item">
+                    <span class="field-label">耗卡</span>
+                    <ElInputNumber
+                      v-model="row.cardConsumption"
+                      :min="0"
+                      :precision="2"
+                      :controls="false"
+                      size="small"
+                      class="field-input"
+                      @focus="selectAllOnFocus"
+                      @change="
+                        isProject(row)
+                          ? calculateProjectAmounts(row, 'cardConsumption', row.cardConsumption)
+                          : calculateProductAmounts(row, 'cardConsumption', row.cardConsumption)
+                      "
+                    />
+                  </div>
+                  <div class="field-item field-actions">
+                    <ElButton
+                      size="small"
+                      link
+                      :type="row.employeeIds && row.employeeIds.length > 0 ? 'primary' : 'info'"
+                      @click="openEmployeeSelector(row, isProject(row) ? 'project' : 'product', 'servicePerson')"
+                    >
+                      <UserRound style="width: 13px; height: 13px; margin-right: 3px" />
+                      {{
+                        row.employeeIds && row.employeeIds.length > 0
+                          ? getEmployeeNames(row.employeeIds)
+                          : '选择服务人'
+                      }}
+                    </ElButton>
+                    <ElButton
+                      size="small"
+                      link
+                      :type="row.managerIds && row.managerIds.length > 0 ? 'primary' : 'info'"
+                      @click="openEmployeeSelector(row, isProject(row) ? 'project' : 'product', 'manager')"
+                    >
+                      <UserRound style="width: 13px; height: 13px; margin-right: 3px" />
+                      {{
+                        row.managerIds && row.managerIds.length > 0
+                          ? getEmployeeNames(row.managerIds)
+                          : '选择管理人'
+                      }}
+                    </ElButton>
+                  </div>
+                </div>
+              </div>
+            </div>
           </div>
         </ElCard>
 
@@ -2761,7 +2857,7 @@ watch(
         <ElCard class="performance-card" shadow="hover">
           <template #header>
             <div class="card-header">
-              <span>业绩分成</span>
+              <span class="card-title"><PieChart style="width: 16px; height: 16px" /> 业绩分成</span>
               <div class="header-buttons">
                 <ElButton type="primary" size="small" @click="openPersonCountDialog">
                   <User style="width: 14px; height: 14px; margin-right: 4px" />
@@ -2849,7 +2945,7 @@ watch(
         <ElCard class="payment-card" shadow="hover">
           <template #header>
             <div class="card-header">
-              <span>结算信息</span>
+              <span class="card-title"><Wallet style="width: 16px; height: 16px" /> 结算信息</span>
               <div class="header-buttons">
                 <ElButton type="success" size="small" @click="openPrintDialog">
                   <Printer style="width: 14px; height: 14px; margin-right: 4px" />
@@ -2867,29 +2963,29 @@ watch(
             <!-- 付款方式 -->
             <div class="payment-methods">
               <ElRadioGroup v-model="paymentMethod" size="small">
-                <ElRadioButton value="wechat">
-                  <Wallet class="payment-icon" />
-                  <span class="payment-text">微信</span>
-                </ElRadioButton>
-                <ElRadioButton value="alipay">
-                  <Banknote class="payment-icon" />
-                  <span class="payment-text">支付宝</span>
-                </ElRadioButton>
-                <ElRadioButton value="card">
-                  <CreditCard class="payment-icon" />
-                  <span class="payment-text">刷卡</span>
-                </ElRadioButton>
                 <ElRadioButton value="cash">
                   <Coins class="payment-icon" />
                   <span class="payment-text">现金</span>
                 </ElRadioButton>
-                <ElRadioButton value="group">
+                <ElRadioButton value="wechat">
+                  <MessageSquare class="payment-icon" />
+                  <span class="payment-text">微信</span>
+                </ElRadioButton>
+                <ElRadioButton value="alipay">
+                  <ScanLine class="payment-icon" />
+                  <span class="payment-text">支付宝</span>
+                </ElRadioButton>
+                <ElRadioButton value="bank">
+                  <CreditCard class="payment-icon" />
+                  <span class="payment-text">银行卡</span>
+                </ElRadioButton>
+                <ElRadioButton value="combined">
+                  <LayoutGrid class="payment-icon" />
+                  <span class="payment-text">组合支付</span>
+                </ElRadioButton>
+                <ElRadioButton value="group_buy">
                   <Ticket class="payment-icon" />
                   <span class="payment-text">团购</span>
-                </ElRadioButton>
-                <ElRadioButton value="other">
-                  <FileText class="payment-icon" />
-                  <span class="payment-text">其他</span>
                 </ElRadioButton>
               </ElRadioGroup>
             </div>
@@ -3579,12 +3675,6 @@ watch(
   padding: 8px !important;
 }
 
-:deep(.el-card__header) {
-  padding: 8px 12px !important;
-  height: 40px;
-  box-sizing: border-box;
-}
-
 :deep(.el-row) {
   margin-bottom: 8px !important;
 }
@@ -3595,12 +3685,13 @@ watch(
   align-items: center;
 }
 
-.card-header > span {
+.card-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   font-size: 14px;
   font-weight: 600;
   color: var(--el-text-color-primary);
-  padding-left: 8px;
-  border-left: 3px solid var(--el-color-primary);
 }
 
 .card-buttons,
@@ -3637,11 +3728,6 @@ watch(
 :deep(.el-table .el-input-number__decrease),
 :deep(.el-table .el-input-number__increase) {
   display: none;
-}
-
-:deep(.el-table .el-table__body tr td:nth-child(3) .el-input-number__decrease),
-:deep(.el-table .el-table__body tr td:nth-child(3) .el-input-number__increase) {
-  display: flex;
 }
 
 :deep(.el-table .el-input-number__inner) {
@@ -3745,13 +3831,6 @@ watch(
   gap: 0;
 }
 
-.header-with-button {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 4px;
-}
-
 .text-gray {
   color: var(--el-text-color-secondary);
 }
@@ -3804,8 +3883,9 @@ watch(
 
 .amount-row {
   display: flex;
-  justify-content: space-between;
+  justify-content: flex-start;
   align-items: center;
+  gap: 24px;
   margin-bottom: 10px;
 }
 
@@ -3817,19 +3897,17 @@ watch(
   display: flex;
   align-items: center;
   gap: 8px;
+  flex: 0 0 calc(50% - 12px);
 }
 
-.amount-item:first-child {
-  flex: 1;
-}
-
+.amount-item:first-child,
 .amount-item:last-child {
-  min-width: 180px;
-  justify-content: flex-end;
+  min-width: auto;
+  justify-content: flex-start;
 }
 
 .amount-label {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--el-text-color-secondary);
   white-space: nowrap;
 }
@@ -3860,7 +3938,7 @@ watch(
 }
 
 .uniform-input {
-  width: 110px !important;
+  width: 130px !important;
 }
 
 .fill-amount-btn {
@@ -3874,7 +3952,8 @@ watch(
 .uniform-input :deep(.el-input__inner) {
   text-align: center;
   font-weight: 600;
-  font-size: 13px;
+  font-size: 14px;
+  height: 32px;
 }
 
 .uniform-input :deep(.el-input-number__decrease),
@@ -4212,6 +4291,115 @@ watch(
 
 .amount-value.danger {
   color: var(--el-color-danger);
+}
+
+/* ===== 已选项目/产品卡片列表 ===== */
+.selected-item-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.selected-item-card {
+  border: 1px solid var(--el-border-color-light);
+  border-radius: 8px;
+  padding: 10px 12px;
+  background: var(--el-bg-color);
+  transition: all 0.2s ease;
+}
+
+.selected-item-card:hover {
+  border-color: var(--el-color-primary-light-5);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
+}
+
+.selected-item-card.is-project {
+  border-left: 3px solid var(--el-color-primary);
+}
+
+.selected-item-card:not(.is-project) {
+  border-left: 3px solid var(--el-color-success);
+}
+
+.selected-item-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.selected-item-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.item-type-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 6px;
+  flex-shrink: 0;
+}
+
+.item-name-text {
+  font-weight: 600;
+  font-size: 14px;
+  color: var(--el-text-color-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 260px;
+}
+
+.selected-item-fields {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 16px;
+  padding: 8px 0;
+  border-top: 1px dashed var(--el-border-color-lighter);
+  border-bottom: 1px dashed var(--el-border-color-lighter);
+  margin-bottom: 8px;
+}
+
+.selected-item-fields .field-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.selected-item-fields .field-label {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+  white-space: nowrap;
+}
+
+.selected-item-fields .field-input {
+  width: 90px !important;
+}
+
+.selected-item-fields .field-input.quantity-input {
+  width: 100px !important;
+}
+
+.selected-item-fields .field-item.field-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-left: auto;
+}
+
+.selected-item-fields .field-item.field-actions .el-button {
+  padding: 0;
+}
+
+.selected-item-card :deep(.el-input-number .el-input__inner) {
+  font-size: 14px;
 }
 
 /* ===== 响应式 ===== */

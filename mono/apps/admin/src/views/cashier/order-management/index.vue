@@ -37,15 +37,6 @@ const [BasicCrud, crudApi] = useCrud(
       editDepartmentId.value = row.department_id || '';
       editVisible.value = true;
     },
-    onAudit: async (row: any) => {
-      try {
-        await CashierOrderService.audit(row.id);
-        ElMessage.success('审核成功');
-        crudApi.refreshData();
-      } catch (e: any) {
-        ElMessage.error(e?.message || '审核失败');
-      }
-    },
     onCancel: async (row: any) => {
       try {
         await CashierOrderService.cancel(row.id);
@@ -67,7 +58,11 @@ const handleEditSaved = () => {
 <template>
   <Page auto-content-height>
     <BasicCrud />
-    <OrderDetailDialog v-model="detailVisible" :order-id="detailOrderId" />
+    <OrderDetailDialog
+      v-model="detailVisible"
+      :order-id="detailOrderId"
+      @refresh="crudApi.refreshData"
+    />
     <OrderEditDialog
       v-model="editVisible"
       :customer="editCustomer"

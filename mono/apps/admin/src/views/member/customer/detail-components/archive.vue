@@ -188,7 +188,7 @@ watch(() => props.customerId, loadFaceArchive, { immediate: true });
             <!-- 基本体征 -->
             <div class="mb-4">
               <div class="sub-section-title">基本体征</div>
-              <ElDescriptions :column="3" border>
+              <ElDescriptions :column="3" border :label-width="120">
                 <ElDescriptionsItem label="身高">
                   {{ bodyArchive.height ? `${bodyArchive.height} cm` : '-' }}
                 </ElDescriptionsItem>
@@ -207,7 +207,7 @@ watch(() => props.customerId, loadFaceArchive, { immediate: true });
             <!-- 健康状况 -->
             <div class="mb-4">
               <div class="sub-section-title">健康状况</div>
-              <ElDescriptions :column="2" border>
+              <ElDescriptions :column="2" border :label-width="120">
                 <ElDescriptionsItem label="健康状态">
                   <ElTag v-if="bodyArchive.health_status" :type="bodyArchive.health_status === 'good' ? 'success' : bodyArchive.health_status === 'poor' ? 'danger' : 'warning'">
                     {{ healthStatusMap[bodyArchive.health_status] || bodyArchive.health_status }}
@@ -239,7 +239,7 @@ watch(() => props.customerId, loadFaceArchive, { immediate: true });
                 </ElTag>
                 <span v-if="!formatBodyProblems(bodyArchive.body_problems).length">-</span>
               </div>
-              <ElDescriptions v-if="bodyArchive.body_problems_desc" :column="1" border>
+              <ElDescriptions v-if="bodyArchive.body_problems_desc" :column="1" border :label-width="120">
                 <ElDescriptionsItem label="问题描述">
                   {{ bodyArchive.body_problems_desc }}
                 </ElDescriptionsItem>
@@ -249,7 +249,7 @@ watch(() => props.customerId, loadFaceArchive, { immediate: true });
             <!-- 局部状况评估 -->
             <div class="mb-4">
               <div class="sub-section-title">局部状况评估</div>
-              <ElDescriptions :column="1" border>
+              <ElDescriptions :column="1" border :label-width="120">
                 <ElDescriptionsItem label="颈部状况">
                   {{ bodyArchive.neck_condition || '-' }}
                 </ElDescriptionsItem>
@@ -271,7 +271,7 @@ watch(() => props.customerId, loadFaceArchive, { immediate: true });
             <!-- 理疗信息 -->
             <div class="mb-4">
               <div class="sub-section-title">理疗信息</div>
-              <ElDescriptions :column="1" border>
+              <ElDescriptions :column="1" border :label-width="120">
                 <ElDescriptionsItem label="理疗史">
                   {{ bodyArchive.therapy_history || '-' }}
                 </ElDescriptionsItem>
@@ -287,7 +287,7 @@ watch(() => props.customerId, loadFaceArchive, { immediate: true });
             <!-- 评估信息 -->
             <div>
               <div class="sub-section-title">评估信息</div>
-              <ElDescriptions :column="2" border>
+              <ElDescriptions :column="2" border :label-width="120">
                 <ElDescriptionsItem label="评估人">
                   {{ bodyArchive.evaluator_name || '-' }}
                 </ElDescriptionsItem>
@@ -318,7 +318,7 @@ watch(() => props.customerId, loadFaceArchive, { immediate: true });
             <!-- 皮肤类型评估 -->
             <div class="mb-4">
               <div class="sub-section-title">皮肤类型评估</div>
-              <ElDescriptions :column="3" border>
+              <ElDescriptions :column="3" border :label-width="120">
                 <ElDescriptionsItem label="皮肤类型">
                   <ElTag v-if="faceArchive.skin_type" :type="faceArchive.skin_type === 'sensitive' ? 'danger' : faceArchive.skin_type === 'oily' ? 'warning' : 'success'">
                     {{ skinTypeMap[faceArchive.skin_type] || faceArchive.skin_type }}
@@ -365,7 +365,7 @@ watch(() => props.customerId, loadFaceArchive, { immediate: true });
                 </ElTag>
                 <span v-if="!formatBodyProblems(faceArchive.face_problems).length">-</span>
               </div>
-              <ElDescriptions v-if="faceArchive.face_problems_desc" :column="1" border>
+              <ElDescriptions v-if="faceArchive.face_problems_desc" :column="1" border :label-width="120">
                 <ElDescriptionsItem label="问题描述">
                   {{ faceArchive.face_problems_desc }}
                 </ElDescriptionsItem>
@@ -385,7 +385,7 @@ watch(() => props.customerId, loadFaceArchive, { immediate: true });
                 </ElTag>
                 <span v-if="!formatBodyProblems(faceArchive.eye_problems).length">-</span>
               </div>
-              <ElDescriptions v-if="faceArchive.eye_problems_desc" :column="1" border>
+              <ElDescriptions v-if="faceArchive.eye_problems_desc" :column="1" border :label-width="120">
                 <ElDescriptionsItem label="问题描述">
                   {{ faceArchive.eye_problems_desc }}
                 </ElDescriptionsItem>
@@ -395,7 +395,7 @@ watch(() => props.customerId, loadFaceArchive, { immediate: true });
             <!-- 护理建议 -->
             <div class="mb-4">
               <div class="sub-section-title">护理建议</div>
-              <ElDescriptions :column="1" border>
+              <ElDescriptions :column="1" border :label-width="120">
                 <ElDescriptionsItem label="唇部状况">
                   <ElTag v-if="faceArchive.lip_condition" type="info">
                     {{ lipConditionMap[faceArchive.lip_condition] || faceArchive.lip_condition }}
@@ -414,7 +414,7 @@ watch(() => props.customerId, loadFaceArchive, { immediate: true });
             <!-- 评估信息 -->
             <div>
               <div class="sub-section-title">评估信息</div>
-              <ElDescriptions :column="2" border>
+              <ElDescriptions :column="2" border :label-width="120">
                 <ElDescriptionsItem label="评估人">
                   {{ faceArchive.evaluator_name || '-' }}
                 </ElDescriptionsItem>
@@ -474,5 +474,21 @@ watch(() => props.customerId, loadFaceArchive, { immediate: true });
 
 :deep(.el-card__header) {
   font-weight: 600;
+}
+
+/* 统一档案页各分组的表头宽度，剩余空间留给内容 */
+:deep(.el-descriptions__table) {
+  table-layout: fixed;
+  width: 100%;
+}
+
+:deep(.el-descriptions__label) {
+  width: 120px;
+  min-width: 120px;
+  max-width: 120px;
+}
+
+:deep(.el-descriptions__content) {
+  word-break: break-all;
 }
 </style>

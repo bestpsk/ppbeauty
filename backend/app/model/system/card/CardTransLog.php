@@ -15,6 +15,11 @@ use core\foundation\base\BaseModel;
  */
 class CardTransLog extends BaseModel
 {
+    /**
+     * 流水表只追加不更新，禁用 updated_at（表结构只有 created_at）
+     */
+    const UPDATED_AT = null;
+
     protected $primaryKey = 'id';
 
     protected $table = 'biz_card_trans_log';

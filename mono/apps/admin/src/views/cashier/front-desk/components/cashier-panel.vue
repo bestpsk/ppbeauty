@@ -2,11 +2,10 @@
 import { computed, onMounted, ref, watch } from 'vue';
 
 import {
+  ElAlert,
   ElAvatar,
   ElButton,
   ElCard,
-  ElDescriptions,
-  ElDescriptionsItem,
   ElMessage,
   ElOption,
   ElSegmented,
@@ -21,7 +20,13 @@ import { CashierOrderService } from '#/api/cashier/order';
 import { CustomerService } from '#/api/member/customer';
 
 import CashPaymentPanel from './panels/cash-payment-panel.vue';
+import OpenCardPanel from './panels/open-card-panel.vue';
 import PlaceholderPanel from './panels/placeholder-panel.vue';
+import CardConsumePanel from './panels/card-consume-panel.vue';
+import RechargePanel from './panels/recharge-panel.vue';
+import RefundCardPanel from './panels/refund-card-panel.vue';
+import TransferCardPanel from './panels/transfer-card-panel.vue';
+import QuickCreateCustomerDialog from './quick-create-customer-dialog.vue';
 
 const props = defineProps<{
   customerId?: string;
@@ -35,7 +40,17 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'order-created', res: any): void;
   (e: 'order-pending'): void;
+  (e: 'customer-quick-created', customer: { id: string; phone: string; real_name: string }): void;
 }>();
+
+// ===== 散客快速创建客户 =====
+const quickCreateVisible = ref(false);
+
+const handleQuickCreated = (customer: { id: string; phone: string; real_name: string }) => {
+  quickCreateVisible.value = false;
+  emit('customer-quick-created', customer);
+  ElMessage.success(`客户 ${customer.real_name || customer.phone} 创建成功`);
+};
 
 // ===== 部门选择（跟顾客走） =====
 const currentDepartmentId = ref<string>('');
@@ -169,14 +184,30 @@ const openCardBalance = () => {
 const activeTab = ref('cash-payment');
 
 const disabledTabs = [
-  { key: 'open-card', label: '开卡' },
-  { key: 'recharge', label: '充值划卡' },
-  { key: 'card-consume', label: '耗卡核销' },
-  { key: 'transfer-card', label: '转卡升级' },
-  { key: 'refund-card', label: '退卡' },
   { key: 'repay', label: '还款' },
   { key: 'deposit', label: '押金' },
 ];
+
+// 挂单恢复时根据 consume_type 自动切换 Tab
+const consumeTypeToTab: Record<string, string> = {
+  cash: 'cash-payment',
+  open_card: 'open-card',
+  card_consume: 'card-consume',
+  recharge: 'recharge',
+  recharge_swipe: 'recharge',
+  card_upgrade: 'transfer-card',
+  refund: 'refund-card',
+};
+
+watch(
+  () => props.pendingData,
+  (val) => {
+    if (val?.consume_type && consumeTypeToTab[val.consume_type]) {
+      activeTab.value = consumeTypeToTab[val.consume_type];
+    }
+  },
+  { immediate: true },
+);
 
 // ===== 生命周期 =====
 watch(
@@ -226,74 +257,156 @@ onMounted(() => {
             {{ avatarText }}
           </ElAvatar>
           <div class="flex-1">
-            <ElDescriptions :column="3" :label-width="84" size="default" label-class-name="desc-label">
-              <ElDescriptionsItem label="姓名">
-                <span v-if="isWalkIn" class="font-medium">散客收银</span>
-                <span v-else>{{ detail.real_name || '-' }}</span>
-              </ElDescriptionsItem>
-              <ElDescriptionsItem label="手机号">
-                {{ detail.phone || '-' }}
-              </ElDescriptionsItem>
-              <ElDescriptionsItem label="会员等级">
-                <ElTag
-                  v-if="memberLevelName !== '-'"
-                  type="warning"
-                  size="small"
-                >
-                  {{ memberLevelName }}
-                </ElTag>
-                <span v-else>-</span>
-              </ElDescriptionsItem>
-              <ElDescriptionsItem label="会员卡号">
-                {{ detail.member_card_no || '-' }}
-              </ElDescriptionsItem>
-              <ElDescriptionsItem label="服务房间" :span="2">
-                <ElSelect
-                  v-model="serviceInfo.roomId"
-                  placeholder="选择房间"
-                  filterable
-                  style="width: 100%"
-                >
-                  <ElOption
-                    v-for="room in roomOptions"
-                    :key="room.id"
-                    :label="room.name"
-                    :value="room.id"
-                  />
-                </ElSelect>
-              </ElDescriptionsItem>
-              <ElDescriptionsItem label="服务禁忌">
-                {{ detail.taboo || '-' }}
-              </ElDescriptionsItem>
-              <ElDescriptionsItem label="累计消费">
-                ¥{{ Number(detail.total_paid_amount || 0).toFixed(2) }}
-              </ElDescriptionsItem>
-              <ElDescriptionsItem label="服务人" :span="2">
-                <ElSelect
-                  v-model="serviceInfo.beauticianId"
-                  placeholder="选择服务人"
-                  filterable
-                  style="width: 100%"
-                >
-                  <ElOption
-                    v-for="emp in employeeOptions"
-                    :key="emp.id"
-                    :label="emp.real_name || emp.name"
-                    :value="emp.id"
-                  />
-                </ElSelect>
-              </ElDescriptionsItem>
-            </ElDescriptions>
+            <div class="member-info-grid">
+              <div class="info-item">
+                <span class="info-label">姓名</span>
+                <span class="info-value">
+                  <span v-if="isWalkIn" class="font-medium">散客收银</span>
+                  <span v-else>{{ detail.real_name || '-' }}</span>
+                </span>
+              </div>
+              <div class="info-item">
+                <span class="info-label">手机号</span>
+                <span class="info-value">{{ detail.phone || '-' }}</span>
+              </div>
+              <div class="info-item">
+                <span class="info-label">会员等级</span>
+                <span class="info-value">
+                  <ElTag
+                    v-if="memberLevelName !== '-'"
+                    type="warning"
+                    size="small"
+                  >
+                    {{ memberLevelName }}
+                  </ElTag>
+                  <span v-else>-</span>
+                </span>
+              </div>
+              <div class="info-item">
+                <span class="info-label">服务房间</span>
+                <span class="info-value">
+                  <ElSelect
+                    v-model="serviceInfo.roomId"
+                    placeholder="选择房间"
+                    filterable
+                  >
+                    <ElOption
+                      v-for="room in roomOptions"
+                      :key="room.id"
+                      :label="room.name"
+                      :value="room.id"
+                    />
+                  </ElSelect>
+                </span>
+              </div>
+              <div class="info-item">
+                <span class="info-label">会员卡号</span>
+                <span class="info-value">{{ detail.member_card_no || '-' }}</span>
+              </div>
+              <div class="info-item">
+                <span class="info-label">服务禁忌</span>
+                <span class="info-value">{{ detail.taboo || '-' }}</span>
+              </div>
+              <div class="info-item">
+                <span class="info-label">累计消费</span>
+                <span class="info-value">
+                  ¥{{ Number(detail.total_paid_amount || 0).toFixed(2) }}
+                </span>
+              </div>
+              <div class="info-item">
+                <span class="info-label">服务人</span>
+                <span class="info-value">
+                  <ElSelect
+                    v-model="serviceInfo.beauticianId"
+                    placeholder="选择服务人"
+                    filterable
+                  >
+                    <ElOption
+                      v-for="emp in employeeOptions"
+                      :key="emp.id"
+                      :label="emp.real_name || emp.name"
+                      :value="emp.id"
+                    />
+                  </ElSelect>
+                </span>
+              </div>
+            </div>
           </div>
         </div>
       </div>
     </ElCard>
 
+    <!-- 散客模式提示条 -->
+    <ElAlert
+      v-if="isWalkIn"
+      type="warning"
+      :closable="false"
+      show-icon
+      style="margin-bottom: 12px"
+    >
+      <div style="display: flex; align-items: center; justify-content: space-between; width: 100%;">
+        <span>散客模式：开卡 / 卡项消耗 / 充值 / 划卡需先创建客户</span>
+        <ElButton type="primary" size="small" @click="quickCreateVisible = true">
+          快速创建客户
+        </ElButton>
+      </div>
+    </ElAlert>
+
     <!-- 收银方式 Tab 区 -->
     <ElCard>
       <ElTabs v-model="activeTab">
-        <ElTabPane label="现金消费" name="cash-payment">
+        <ElTabPane label="付款消费" name="cash-payment">
           <CashPaymentPanel
+            :customer-id="customerId"
+            :customer="detail"
+            :department-id="currentDepartmentId"
+            :pending-data="props.pendingData"
+            @order-created="(res: any) => emit('order-created', res)"
+            @order-pending="() => emit('order-pending')"
+          />
+        </ElTabPane>
+        <ElTabPane label="开卡" name="open-card">
+          <OpenCardPanel
+            :customer-id="customerId"
+            :customer="detail"
+            :department-id="currentDepartmentId"
+            :pending-data="props.pendingData"
+            @order-created="(res: any) => emit('order-created', res)"
+            @order-pending="() => emit('order-pending')"
+          />
+        </ElTabPane>
+        <ElTabPane label="卡项消耗" name="card-consume">
+          <CardConsumePanel
+            :customer-id="customerId"
+            :customer="detail"
+            :department-id="currentDepartmentId"
+            :pending-data="props.pendingData"
+            @order-created="(res: any) => emit('order-created', res)"
+            @order-pending="() => emit('order-pending')"
+          />
+        </ElTabPane>
+        <ElTabPane label="充值划卡" name="recharge">
+          <RechargePanel
+            :customer-id="customerId"
+            :customer="detail"
+            :department-id="currentDepartmentId"
+            :pending-data="props.pendingData"
+            @order-created="(res: any) => emit('order-created', res)"
+            @order-pending="() => emit('order-pending')"
+          />
+        </ElTabPane>
+        <ElTabPane label="转卡升级" name="transfer-card">
+          <TransferCardPanel
+            :customer-id="customerId"
+            :customer="detail"
+            :department-id="currentDepartmentId"
+            :pending-data="props.pendingData"
+            @order-created="(res: any) => emit('order-created', res)"
+            @order-pending="() => emit('order-pending')"
+          />
+        </ElTabPane>
+        <ElTabPane label="退单" name="refund-card">
+          <RefundCardPanel
             :customer-id="customerId"
             :customer="detail"
             :department-id="currentDepartmentId"
@@ -313,6 +426,12 @@ onMounted(() => {
         </ElTabPane>
       </ElTabs>
     </ElCard>
+
+    <!-- 散客快速创建客户对话框 -->
+    <QuickCreateCustomerDialog
+      v-model:visible="quickCreateVisible"
+      @created="handleQuickCreated"
+    />
   </div>
 </template>
 
@@ -323,32 +442,67 @@ onMounted(() => {
   padding: 16px;
 }
 
-/* 固定列宽，表头窄、内容均分，避免跳动 */
-:deep(.el-descriptions__table) {
-  table-layout: fixed;
+/* 会员信息：自定义 4 列 Grid 布局，统一高度与对齐 */
+.member-info-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 12px 8px;
   width: 100%;
 }
 
-:deep(.desc-label) {
-  width: 72px;
-  min-width: 72px;
-  max-width: 72px;
-  padding: 8px 10px !important;
-  font-weight: 500;
-  white-space: nowrap;
-}
-
-:deep(.el-descriptions__content) {
-  width: calc((100% - 72px * 3) / 3);
-  min-width: calc((100% - 72px * 3) / 3);
-  max-width: calc((100% - 72px * 3) / 3);
-  padding: 8px 12px !important;
-  word-break: break-all;
+.info-item {
+  display: flex;
+  align-items: center;
+  min-height: 32px;
   overflow: hidden;
 }
 
-/* 确保 ElSelect 在描述列表中撑满 */
-:deep(.el-descriptions__content .el-select) {
+.info-label {
+  width: 72px;
+  min-width: 72px;
+  font-weight: 500;
+  white-space: nowrap;
+  color: var(--el-text-color-regular);
+}
+
+.info-value {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 确保 ElSelect 在 Grid 单元格中撑满且不换行 */
+.info-value .el-select {
   width: 100%;
+}
+
+:deep(.info-value .el-select .el-select__wrapper) {
+  flex-wrap: nowrap;
+  height: 32px;
+  overflow: hidden;
+}
+
+:deep(.info-value .el-select .el-select__selection) {
+  flex-wrap: nowrap;
+  overflow: hidden;
+}
+
+:deep(.info-value .el-select .el-select__input-wrapper) {
+  flex: 1;
+  min-width: 0;
+}
+
+:deep(.info-value .el-select .el-select__input) {
+  min-width: 0 !important;
+  width: 100%;
+}
+
+:deep(.info-value .el-select .el-select__placeholder),
+:deep(.info-value .el-select .el-select__selected-item) {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 </style>

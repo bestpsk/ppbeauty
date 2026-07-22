@@ -8,6 +8,8 @@ use app\adminapi\middleware\AccessTokenMiddleware;
 use app\adminapi\middleware\OperationMiddleware;
 use app\adminapi\middleware\PermissionMiddleware;
 use app\adminapi\validate\member\customer\CustomerValidate;
+use app\model\system\cashier\CashierOrder;
+use app\model\system\customer\Customer;
 use app\service\admin\member\customer\CustomerService;
 use core\foundation\exception\handler\AdminException;
 use core\foundation\tool\Json;
@@ -39,7 +41,32 @@ final class CustomerController extends Crud
     #[PageResponse]
     public function index(Request $request): \support\Response
     {
-        return parent::index($request);
+        try {
+            // 跨店消费：清空 X-Store-Id 头部，让 BaseDao 跳过门店过滤（仅租户隔离）
+            if ($request->get('cross_store')) {
+                $request->setHeader('X-Store-Id', '');
+            }
+            return parent::index($request);
+        } catch (\Throwable $e) {
+            return Json::fail($e->getMessage());
+        }
+    }
+
+    /**
+     * 重写 formatSelect：添加 store_id / store_name 字段，用于跨店消费时显示门店 Tag
+     */
+    protected function formatSelect($items): \support\Response
+    {
+        $formatted_items = [];
+        foreach ($items as $item) {
+            $formatted_items[] = [
+                'label'      => $item->title ?? $item->name ?? $item->real_name ?? $item->id,
+                'value'      => $item->id,
+                'store_id'   => $item->belong_store_id ?? '',
+                'store_name' => $item->belongStore?->name ?? '',
+            ];
+        }
+        return Json::success('ok', $formatted_items);
     }
 
     #[OA\Post(
@@ -168,6 +195,78 @@ final class CustomerController extends Crud
             // 获取消费统计
             $summary = $this->service->getConsumptionSummary($id);
             return Json::success('ok', $summary);
+        } catch (\Throwable $e) {
+            return Json::fail($e->getMessage());
+        }
+    }
+
+    #[OA\Get(
+        path: '/member/customer/recent',
+        summary: '近期消费顾客列表（按消费频次排序）',
+        tags: ['顾客管理'],
+    )]
+    #[Permission(code: 'member:customer:list')]
+    #[SimpleResponse]
+    public function recentCustomers(Request $request): \support\Response
+    {
+        try {
+            $limit       = (int)($request->get('limit', 20));
+            $limit       = min($limit, 50);
+            $crossStore  = (bool)$request->get('cross_store', 0);
+            $storeId     = $request->header('X-Store-Id');
+            $thirtyDaysAgo = time() - 30 * 86400;
+
+            // 近30天消费频次查询
+            $orderQuery = CashierOrder::query()
+                ->select('customer_id')
+                ->where('created_at', '>=', $thirtyDaysAgo)
+                ->where('status', 1)
+                ->groupBy('customer_id')
+                ->orderByRaw('COUNT(id) DESC')
+                ->limit($limit);
+            if (!$crossStore && $storeId) {
+                $orderQuery->where('store_id', $storeId);
+            }
+            $recentIds = $orderQuery->pluck('customer_id')->toArray();
+
+            $customers = collect();
+            if (!empty($recentIds)) {
+                $orderByIds  = implode(',', array_map('intval', $recentIds));
+                $custQuery   = Customer::query()
+                    ->whereIn('id', $recentIds)
+                    ->orderByRaw("FIELD(id, {$orderByIds})")
+                    ->with('belongStore:id,name');
+                if (!$crossStore && $storeId) {
+                    $custQuery->where('belong_store_id', $storeId);
+                }
+                $customers = $custQuery->get();
+            }
+
+            // 兜底：按 total_consume_times 降序
+            if ($customers->isEmpty()) {
+                $fallbackQuery = Customer::query()
+                    ->where('total_consume_times', '>', 0)
+                    ->orderBy('total_consume_times', 'DESC')
+                    ->orderBy('last_visit_time', 'DESC')
+                    ->limit($limit)
+                    ->with('belongStore:id,name');
+                if (!$crossStore && $storeId) {
+                    $fallbackQuery->where('belong_store_id', $storeId);
+                }
+                $customers = $fallbackQuery->get();
+            }
+
+            $formatted = $customers->map(function ($item) {
+                $label = trim(($item->real_name ?? '') . ' ' . ($item->phone ?? ''));
+                return [
+                    'label'      => $label ?: (string)$item->id,
+                    'value'      => $item->id,
+                    'store_id'   => $item->belong_store_id ?? '',
+                    'store_name' => $item->belongStore?->name ?? '',
+                ];
+            })->values()->toArray();
+
+            return Json::success('ok', $formatted);
         } catch (\Throwable $e) {
             return Json::fail($e->getMessage());
         }

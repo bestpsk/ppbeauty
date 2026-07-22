@@ -1,17 +1,22 @@
 import type { CrudSchema } from '#/components/crud/components/types';
 
+import { useAccess } from '@vben/access';
+
 import { DictEnum } from '#/enums';
 
 import { CashierOrderService } from '#/api/cashier/order';
+import { ElMessage } from 'element-plus';
 
 export interface OrderCrudHandlers {
   onView: (row: any) => void;
   onEdit: (row: any) => void;
-  onAudit: (row: any) => Promise<void>;
   onCancel: (row: any) => Promise<void>;
 }
 
 export const useCrudSchema = (handlers: OrderCrudHandlers): CrudSchema => {
+  const { hasAccessByCodes } = useAccess();
+  const hasAuditPermission = hasAccessByCodes(['cashier:order:audit']);
+
   return {
     crudApi: {
       list: CashierOrderService.list,
@@ -32,7 +37,7 @@ export const useCrudSchema = (handlers: OrderCrudHandlers): CrudSchema => {
         label: '详情',
         type: 'primary',
         link: true,
-        auth: 'system:cashier-order:read',
+        auth: 'cashier:order:read',
         onClick: (_e: any, record: any) => {
           handlers.onView(record);
         },
@@ -42,29 +47,10 @@ export const useCrudSchema = (handlers: OrderCrudHandlers): CrudSchema => {
         label: '改单',
         type: 'warning',
         link: true,
-        auth: 'system:cashier-order:update',
+        auth: 'cashier:order:update',
         ifShow: (_action: any, record: any) => record.status === 0,
         onClick: (_e: any, record: any) => {
           handlers.onEdit(record);
-        },
-      },
-      {
-        key: 'audit',
-        label: '审核',
-        type: 'success',
-        link: true,
-        auth: 'system:cashier-order:audit',
-        ifShow: (_action: any, record: any) => record.status === 0,
-        popConfirm: {
-          title: '审核确认',
-          content: '审核后订单将不可修改和作废，确认审核此订单？',
-          confirmText: '确认审核',
-          okType: 'primary',
-          confirm: async (_e?: any, record?: any) => {
-            if (record) {
-              await handlers.onAudit(record);
-            }
-          },
         },
       },
       {
@@ -72,7 +58,7 @@ export const useCrudSchema = (handlers: OrderCrudHandlers): CrudSchema => {
         label: '作废',
         type: 'danger',
         link: true,
-        auth: 'system:cashier-order:cancel',
+        auth: 'cashier:order:cancel',
         ifShow: (_action: any, record: any) => record.status === 0,
         popConfirm: {
           title: '作废确认',
@@ -173,8 +159,35 @@ export const useCrudSchema = (handlers: OrderCrudHandlers): CrudSchema => {
         title: '审核状态',
         minWidth: 90,
         cellRender: {
-          name: 'CellDictTag',
-          attrs: { code: DictEnum.BIZ_ORDER_STATUS },
+          name: 'CellSwitch',
+          attrs: {
+            activeValue: 1,
+            inactiveValue: 0,
+            disabled: (row: any) => {
+              // 已取消的订单禁用开关
+              if (row.status === 2) return true;
+              // 无审核权限时禁用开关
+              if (!hasAuditPermission) return true;
+              return false;
+            },
+            beforeChange: async (newVal: any, row: any) => {
+              try {
+                if (newVal === 1) {
+                  // 审核操作
+                  await CashierOrderService.audit(row.id);
+                  ElMessage.success('审核成功');
+                } else {
+                  // 反审核操作
+                  await CashierOrderService.unaudit(row.id);
+                  ElMessage.success('反审核成功');
+                }
+                return true;
+              } catch (e: any) {
+                ElMessage.error(e?.message || '操作失败');
+                return false;
+              }
+            },
+          },
         },
       },
       {

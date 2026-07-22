@@ -42,6 +42,7 @@ class CustomerCard extends BaseModel
         'sales_emp_id',
         'store_id',
         'source_type',
+        'card_config',
         'closed_reason',
         'created_by',
         'updated_by',
@@ -68,6 +69,7 @@ class CustomerCard extends BaseModel
         'sales_emp_id'    => 'string',
         'store_id'        => 'string',
         'source_type'     => 'integer',
+        'card_config'     => 'json',
         'created_by'      => 'string',
         'updated_by'      => 'string',
     ];

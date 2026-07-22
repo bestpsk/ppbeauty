@@ -17,6 +17,8 @@ const record = ref<any>({});
 const crudApi = ref<CrudApiInstance>();
 const treeData = ref<any[]>([]);
 const treeRef = ref();
+const storeTreeData = ref<any[]>([]);
+const storeTreeRef = ref();
 const defaultProps = ref({
   children: 'children',
   label: (data: any) => `${data.name}`,
@@ -54,6 +56,15 @@ const [BasicForm, formApi] = useForm({
       },
     },
     {
+      fieldName: 'store_scopes',
+      label: '可访问门店',
+      component: 'Input',
+      dependencies: {
+        triggerFields: ['data_scope'],
+        show: (values: any) => values.data_scope === 2,
+      },
+    },
+    {
       fieldName: 'scopes',
       label: $t('system.role.form.data_scope_form.dept_list'),
       component: 'Input',
@@ -65,10 +76,11 @@ const [BasicForm, formApi] = useForm({
   ],
 } as any);
 
-// 缓存已选中的部门 ID，切换显示时恢复选中状态
+// 缓存已选中的部门 ID 和门店 ID
 const checkedKeys = ref<any[]>([]);
+const checkedStoreKeys = ref<any[]>([]);
 
-// data_scope 下拉框变化时加载/恢复部门树
+// data_scope 下拉框变化时加载/恢复部门树和门店树
 async function handleScopeChange(val: any) {
   if (val !== 2) return;
   // 首次使用才加载部门树
@@ -76,15 +88,27 @@ async function handleScopeChange(val: any) {
     const deptTree = await RoleService.getScopeDeptTree();
     treeData.value = deptTree;
   }
+  // 首次使用才加载门店列表
+  if (storeTreeData.value.length === 0) {
+    const storeList = await RoleService.getScopeStoreList();
+    storeTreeData.value = storeList;
+  }
   // 过滤当前树中不存在的节点
   const allNodeIds = collectAllNodeIds(treeData.value);
   const filteredKeys = checkedKeys.value.filter((id: any) =>
     allNodeIds.includes(id),
   );
+  const allStoreIds = storeTreeData.value.map((s: any) => s.id);
+  const filteredStoreKeys = checkedStoreKeys.value.filter((id: any) =>
+    allStoreIds.includes(id),
+  );
 
   await nextTick();
   if (treeRef.value) {
     treeRef.value.setCheckedKeys(filteredKeys);
+  }
+  if (storeTreeRef.value) {
+    storeTreeRef.value.setCheckedKeys(filteredStoreKeys);
   }
 }
 
@@ -98,13 +122,20 @@ const [Dialog, dialogApi] = useDialog({
   async onConfirm() {
     const values = await formApi.getValues();
     let submitKeys: string[] = [];
-    if (values.data_scope === 2 && treeRef.value) {
-      submitKeys = treeRef.value.getCheckedKeys();
+    let submitStoreKeys: string[] = [];
+    if (values.data_scope === 2) {
+      if (treeRef.value) {
+        submitKeys = treeRef.value.getCheckedKeys();
+      }
+      if (storeTreeRef.value) {
+        submitStoreKeys = storeTreeRef.value.getCheckedKeys();
+      }
     }
     dialogApi.setState({ confirmLoading: true, loading: true });
     RoleService.updateDataScope(record.value.id, {
       ...values,
       scopes: submitKeys,
+      store_scopes: submitStoreKeys,
     })
       .then(() => {
         ElMessage.success(
@@ -139,10 +170,12 @@ defineExpose({
     try {
       const res = await RoleService.get(record.value.id);
       checkedKeys.value = (res.scopes || []).map((item: any) => item.id);
+      checkedStoreKeys.value = (res.scope_stores || []).map((item: any) => item.id);
 
       if (res.data_scope === 2) {
-        // 每次打开都重新获取部门树
+        // 每次打开都重新获取部门树和门店列表
         treeData.value = await RoleService.getScopeDeptTree();
+        storeTreeData.value = await RoleService.getScopeStoreList();
         const allNodeIds = collectAllNodeIds(treeData.value);
         checkedKeys.value = checkedKeys.value.filter((id: any) =>
           allNodeIds.includes(id),
@@ -154,8 +187,13 @@ defineExpose({
       // 等待 dependencies.show 渲染字段 + slot 中的 ElTree
       await nextTick();
       await nextTick();
-      if (res.data_scope === 2 && treeRef.value) {
-        treeRef.value.setCheckedKeys(checkedKeys.value);
+      if (res.data_scope === 2) {
+        if (treeRef.value) {
+          treeRef.value.setCheckedKeys(checkedKeys.value);
+        }
+        if (storeTreeRef.value) {
+          storeTreeRef.value.setCheckedKeys(checkedStoreKeys.value);
+        }
       }
     } catch (error) {
       console.error('加载数据出错:', error);
@@ -181,6 +219,26 @@ function collectAllNodeIds(nodes: any[]): any[] {
 <template>
   <Dialog>
     <BasicForm>
+      <template #store_scopes>
+        <ElTree
+          ref="storeTreeRef"
+          node-key="id"
+          :data="storeTreeData"
+          :props="defaultProps"
+          show-checkbox
+          :check-strictly="true"
+          :default-expand-all="true"
+          :highlight-current="false"
+          style="
+            width: 100%;
+            max-height: 200px;
+            padding: 8px;
+            overflow-y: auto;
+            border: 1px solid #d9d9d9;
+            border-radius: 4px;
+          "
+        />
+      </template>
       <template #scopes>
         <ElTree
           ref="treeRef"

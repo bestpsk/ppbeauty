@@ -15,9 +15,11 @@ declare(strict_types=1);
 namespace app\service\admin\system\store;
 
 use app\dao\system\store\StoreDao;
+use app\enum\system\DataPermission;
 use app\model\system\store\StoreDept;
 use core\foundation\base\BaseService;
 use core\foundation\exception\handler\AdminException;
+use support\Container;
 use support\Db;
 
 /**
@@ -187,5 +189,92 @@ class StoreService extends BaseService
         } catch (\Throwable $e) {
             throw new AdminException($e->getMessage());
         }
+    }
+
+    /**
+     * 获取当前用户可访问的门店列表
+     *
+     * 超级管理员和拥有 ALL 数据权限的用户可访问所有门店；
+     * 拥有 CUSTOM 数据权限的用户可访问角色配置的门店 + 归属门店；
+     * 其他用户只能访问归属门店。
+     *
+     * @return array [{label, value}]
+     */
+    public function getAccessibleStores(): array
+    {
+        /** @var \app\adminapi\CurrentUser $currentUser */
+        $currentUser = Container::make(\app\adminapi\CurrentUser::class);
+        $admin = $currentUser->admin();
+        if (!$admin) {
+            return [];
+        }
+
+        $query = $this->dao->getModel()->query();
+
+        // 超级管理员返回所有门店
+        if ($admin->isSuperAdmin()) {
+            $stores = $query->select(['id', 'name', 'code'])->get();
+            return $this->formatStoreOptions($stores);
+        }
+
+        $roles = $admin->roles;
+        $hasAllScope = false;
+        $allowedStoreIds = [];
+
+        foreach ($roles as $role) {
+            $scope = $role->data_scope ?? null;
+            if (empty($scope)) {
+                $scope = DataPermission::ALL->value;
+            }
+
+            if ($scope == DataPermission::ALL->value) {
+                $hasAllScope = true;
+                break;
+            }
+
+            if ($scope == DataPermission::CUSTOM->value) {
+                $storeIds = $role->scopeStores()->pluck('id')->toArray();
+                $allowedStoreIds = array_merge($allowedStoreIds, $storeIds);
+            }
+        }
+
+        // 拥有 ALL 权限的角色，可访问所有门店
+        if ($hasAllScope) {
+            $stores = $query->select(['id', 'name', 'code'])->get();
+            return $this->formatStoreOptions($stores);
+        }
+
+        // 加入用户归属门店
+        if ($admin->store_id) {
+            $allowedStoreIds[] = $admin->store_id;
+        }
+
+        $allowedStoreIds = array_unique(array_map('strval', $allowedStoreIds));
+        if (empty($allowedStoreIds)) {
+            return [];
+        }
+
+        $stores = $query->select(['id', 'name', 'code'])
+            ->whereIn('id', $allowedStoreIds)
+            ->get();
+        return $this->formatStoreOptions($stores);
+    }
+
+    /**
+     * 格式化门店列表为下拉选项 {label, value}
+     *
+     * @param \Illuminate\Support\Collection $stores
+     * @return array
+     */
+    private function formatStoreOptions($stores): array
+    {
+        $result = [];
+        foreach ($stores as $store) {
+            $result[] = [
+                'label' => $store->name ?? (string)$store->id,
+                'value' => (string)$store->id,
+            ];
+        }
+        return $result;
     }
 }

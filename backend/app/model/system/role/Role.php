@@ -127,6 +127,14 @@ class Role extends BaseModel
         return $this->belongsToMany(Dept::class, RoleScopeDept::class, 'role_id', 'dept_id');
     }
 
+    /**
+     * 通过中间表获取门店（数据权限自定义门店列表）
+     */
+    public function scopeStores(): \Illuminate\Database\Eloquent\Relations\BelongsToMany
+    {
+        return $this->belongsToMany(\app\model\system\store\Store::class, RoleScopeStore::class, 'role_id', 'store_id');
+    }
+
 
 
 }

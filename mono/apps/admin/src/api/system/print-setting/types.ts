@@ -22,10 +22,10 @@ export type ConsumeType =
  * 消费场景标签映射
  */
 export const CONSUME_TYPE_LABELS: Record<string, string> = {
-  cash: '现金消费',
+  cash: '付款消费',
   open_card: '开卡',
   recharge: '充值划卡',
-  card_consume: '耗卡核销',
+  card_consume: '卡项消耗',
   repay: '还款',
 };
 

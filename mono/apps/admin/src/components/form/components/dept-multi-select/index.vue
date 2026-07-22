@@ -29,7 +29,7 @@ const options = ref<OptionItem[]>([]);
 
 async function fetchOptions() {
   try {
-    const res = await requestClient.get('/system/dept', {
+    const res = await requestClient.get('/hr/dept', {
       params: { format: 'select' },
     });
     options.value = Array.isArray(res) ? res : (res?.items ?? []);

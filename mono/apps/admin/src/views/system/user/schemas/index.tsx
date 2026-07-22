@@ -270,6 +270,7 @@ export const useCrudSchema = (): CrudSchema => {
           fieldName: 'dept_id_list',
           component: 'ApiSelectDept',
           formItemClass: 'col-span-2',
+          help: $t('system.user.form.help.dept_name'),
           componentProps: (_values) => {
             return {
               multiple: true,
@@ -283,6 +284,7 @@ export const useCrudSchema = (): CrudSchema => {
           defaultValue: [],
           component: 'ApiSelectPosition',
           formItemClass: 'col-span-2',
+          help: $t('system.user.form.help.post_name'),
           componentProps: (values) => {
             return {
               deptIds: values.dept_id_list ?? [],
@@ -295,6 +297,7 @@ export const useCrudSchema = (): CrudSchema => {
           fieldName: 'main_dept_id',
           component: 'ApiSelectDept',
           formItemClass: 'col-span-2',
+          help: $t('system.user.form.help.main_dept_name'),
           componentProps: (_values) => {
             return {
               multiple: false,
@@ -307,6 +310,7 @@ export const useCrudSchema = (): CrudSchema => {
           fieldName: 'main_post_id',
           component: 'ApiSelectPosition',
           formItemClass: 'col-span-2',
+          help: $t('system.user.form.help.main_post_name'),
           componentProps: (values) => {
             return {
               multiple: false,

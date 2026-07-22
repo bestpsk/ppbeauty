@@ -18,4 +18,8 @@ export const RoleService = {
   getScopeDeptTree(): Promise<any[]> {
     return requestClient.get(`${baseUrl}/scope/dept`);
   },
+
+  getScopeStoreList(): Promise<any[]> {
+    return requestClient.get(`${baseUrl}/scope/store`);
+  },
 };

@@ -130,7 +130,7 @@
 <script setup lang="ts">
 import { ref, computed, watch, nextTick } from 'vue';
 import { Printer } from '@element-plus/icons-vue';
-import { ElMessage } from 'element-plus';
+import { ElButton, ElDialog, ElMessage } from 'element-plus';
 import { PrintSettingService } from '#/api/system/print-setting';
 
 interface Props {

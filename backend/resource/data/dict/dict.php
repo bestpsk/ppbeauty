@@ -1175,6 +1175,9 @@ return [
             ['label' => '转出', 'value' => 'TRANSFER_OUT', 'code' => 'biz.CardChangeType', 'sort' => 12, 'enabled' => 1, 'created_by' => 1, 'updated_by' => 1, 'remark' => ''],
             ['label' => '过期清零', 'value' => 'EXPIRE_CLEAR', 'code' => 'biz.CardChangeType', 'sort' => 13, 'enabled' => 1, 'created_by' => 1, 'updated_by' => 1, 'remark' => ''],
             ['label' => '人工调整', 'value' => 'ADJUST', 'code' => 'biz.CardChangeType', 'sort' => 14, 'enabled' => 1, 'created_by' => 1, 'updated_by' => 1, 'remark' => ''],
+            ['label' => '转卡转出', 'value' => 'UPGRADE_OUT', 'code' => 'biz.CardChangeType', 'sort' => 15, 'enabled' => 1, 'created_by' => 1, 'updated_by' => 1, 'remark' => '旧卡折算转出'],
+            ['label' => '转卡转入', 'value' => 'UPGRADE_IN', 'code' => 'biz.CardChangeType', 'sort' => 16, 'enabled' => 1, 'created_by' => 1, 'updated_by' => 1, 'remark' => '新卡转入'],
+            ['label' => '转卡多余转入', 'value' => 'UPGRADE_EXCESS_IN', 'code' => 'biz.CardChangeType', 'sort' => 17, 'enabled' => 1, 'created_by' => 1, 'updated_by' => 1, 'remark' => '转卡升级多余金额转入新卡余额'],
         ],
     ],
     // --- 卡项管理扩展字典（sort 116-118）---
@@ -1654,6 +1657,7 @@ return [
             ['label' => '支付宝', 'value' => 'alipay', 'code' => 'biz.PaymentMethod', 'sort' => 3, 'enabled' => 1, 'created_by' => 1, 'updated_by' => 1, 'remark' => ''],
             ['label' => '银行卡', 'value' => 'bank', 'code' => 'biz.PaymentMethod', 'sort' => 4, 'enabled' => 1, 'created_by' => 1, 'updated_by' => 1, 'remark' => ''],
             ['label' => '组合支付', 'value' => 'combined', 'code' => 'biz.PaymentMethod', 'sort' => 5, 'enabled' => 1, 'created_by' => 1, 'updated_by' => 1, 'remark' => ''],
+            ['label' => '团购', 'value' => 'group_buy', 'code' => 'biz.PaymentMethod', 'sort' => 6, 'enabled' => 1, 'created_by' => 1, 'updated_by' => 1, 'remark' => ''],
         ],
     ],
     [
@@ -1688,7 +1692,7 @@ return [
             ['label' => '现金消费', 'value' => 'cash', 'code' => 'biz.ConsumeType', 'sort' => 1, 'enabled' => 1, 'created_by' => 1, 'updated_by' => 1, 'remark' => ''],
             ['label' => '开卡', 'value' => 'open_card', 'code' => 'biz.ConsumeType', 'sort' => 2, 'enabled' => 1, 'created_by' => 1, 'updated_by' => 1, 'remark' => ''],
             ['label' => '充值划卡', 'value' => 'recharge', 'code' => 'biz.ConsumeType', 'sort' => 3, 'enabled' => 1, 'created_by' => 1, 'updated_by' => 1, 'remark' => ''],
-            ['label' => '耗卡核销', 'value' => 'card_consume', 'code' => 'biz.ConsumeType', 'sort' => 4, 'enabled' => 1, 'created_by' => 1, 'updated_by' => 1, 'remark' => ''],
+            ['label' => '卡项消耗', 'value' => 'card_consume', 'code' => 'biz.ConsumeType', 'sort' => 4, 'enabled' => 1, 'created_by' => 1, 'updated_by' => 1, 'remark' => ''],
             ['label' => '还款', 'value' => 'repay', 'code' => 'biz.ConsumeType', 'sort' => 5, 'enabled' => 1, 'created_by' => 1, 'updated_by' => 1, 'remark' => ''],
             ['label' => '退卡', 'value' => 'refund', 'code' => 'biz.ConsumeType', 'sort' => 6, 'enabled' => 1, 'created_by' => 1, 'updated_by' => 1, 'remark' => ''],
             ['label' => '押金', 'value' => 'deposit', 'code' => 'biz.ConsumeType', 'sort' => 7, 'enabled' => 1, 'created_by' => 1, 'updated_by' => 1, 'remark' => ''],

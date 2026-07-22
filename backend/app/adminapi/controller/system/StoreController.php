@@ -149,4 +149,19 @@ final class StoreController extends Crud
             return Json::fail($e->getMessage());
         }
     }
+
+    #[OA\Get(
+        path: '/system/store/accessible',
+        summary: '获取当前用户可访问的门店列表',
+        tags: ['门店管理'],
+    )]
+    public function accessible(Request $request): \support\Response
+    {
+        try {
+            $list = $this->service->getAccessibleStores();
+            return Json::success('ok', $list);
+        } catch (\Throwable $e) {
+            return Json::fail($e->getMessage());
+        }
+    }
 }

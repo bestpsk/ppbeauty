@@ -13,7 +13,7 @@ const loading = ref(false);
 async function loadStoreOptions() {
   loading.value = true;
   try {
-    const options = await StoreService.getOptions();
+    const options = await StoreService.getAccessible();
     storeStore.setStoreOptions(options || []);
     // 确保有门店选项且当前未选中时，默认选中第一个
     if (options?.length > 0 && !storeStore.currentStoreId) {

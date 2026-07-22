@@ -170,10 +170,13 @@ abstract class BaseDao
             $query = $this->applyQueryParams($query, $where, $options);
         }
 
-        // 门店过滤：从 header 读取 X-Store-Id，通过搜索器应用（不经过 where 参数）
+        // 门店过滤：从 header 读取 X-Store-Id，校验权限后通过搜索器应用
         $storeId = request()->header('X-Store-Id');
         if ($storeId && method_exists($this->getModel(), 'scopeStoreId')) {
-            $query->storeId($storeId);
+            $storeId = $this->validateStoreAccess($storeId);
+            if ($storeId) {
+                $query->storeId($storeId);
+            }
         }
 
         // 应用字段选择
@@ -264,6 +267,76 @@ abstract class BaseDao
             return new $className();
         } catch (Throwable $e) {
             throw new Exception($className . ' 未知模型: ' . $e->getMessage());
+        }
+    }
+
+    /**
+     * 校验当前用户是否有权访问指定门店
+     *
+     * 超级管理员和拥有 ALL 数据权限的用户可访问任意门店；
+     * 拥有 CUSTOM 数据权限的用户只能访问角色配置的门店列表；
+     * 其他用户只能访问自己的归属门店。
+     *
+     * @param int|string $storeId 请求的门店ID
+     * @return int|string|null 校验通过返回门店ID，否则返回null
+     */
+    protected function validateStoreAccess(int|string $storeId): int|string|null
+    {
+        try {
+            /** @var \app\adminapi\CurrentUser $currentUser */
+            $currentUser = \support\Container::make(\app\adminapi\CurrentUser::class);
+            $admin = $currentUser->admin();
+            if (!$admin) {
+                return null;
+            }
+
+            // 超级管理员不受限
+            if ($admin->isSuperAdmin()) {
+                return $storeId;
+            }
+
+            $roles = $admin->roles;
+            $hasAllScope = false;
+            $allowedStoreIds = [];
+
+            foreach ($roles as $role) {
+                $scope = $role->data_scope ?? null;
+                if (empty($scope)) {
+                    $scope = \app\enum\system\DataPermission::ALL->value;
+                }
+
+                // ALL 权限直接放行
+                if ($scope == \app\enum\system\DataPermission::ALL->value) {
+                    $hasAllScope = true;
+                    break;
+                }
+
+                // CUSTOM 权限收集授权门店
+                if ($scope == \app\enum\system\DataPermission::CUSTOM->value) {
+                    $storeIds = $role->scopeStores()->pluck('id')->toArray();
+                    $allowedStoreIds = array_merge($allowedStoreIds, $storeIds);
+                }
+            }
+
+            if ($hasAllScope) {
+                return $storeId;
+            }
+
+            // 检查请求的门店是否在授权列表中
+            $allowedStoreIds = array_unique($allowedStoreIds);
+            if (in_array((string)$storeId, array_map('strval', $allowedStoreIds))) {
+                return $storeId;
+            }
+
+            // 检查是否是用户归属门店
+            if ($admin->store_id && (string)$admin->store_id === (string)$storeId) {
+                return $storeId;
+            }
+
+            // 无权限访问该门店，返回null（不应用门店过滤，结果为空）
+            return null;
+        } catch (\Throwable $e) {
+            return null;
         }
     }
     

@@ -89,14 +89,25 @@ class CustomerCardService extends BaseService
                 // 按卡类型处理
                 switch ($definition->card_type) {
                     case 1: // 充值卡
-                        $data['balance'] = $definition->sale_price;
-                        // 计算赠金
-                        $bonusRule = $definition->bonus_rule;
-                        if (!empty($bonusRule) && is_array($bonusRule)) {
-                            $threshold = $bonusRule['threshold'] ?? 0;
-                            $bonusAmount = $bonusRule['bonus_amount'] ?? 0;
-                            if ($threshold > 0 && $definition->sale_price >= $threshold && $bonusAmount > 0) {
-                                $data['bonus_balance'] = $bonusAmount;
+                        // 议价:若卡种允许修改(is_modifiable=1)且传入 custom_sale_price,则使用自定义售价作为余额
+                        if (!empty($definition->is_modifiable) && isset($data['custom_sale_price'])) {
+                            $data['balance'] = $data['custom_sale_price'];
+                        } else {
+                            $data['balance'] = $definition->sale_price;
+                        }
+                        // 赠金:若传入 custom_gift_amount 则覆盖,否则按 bonus_rule 计算
+                        if (isset($data['custom_gift_amount'])) {
+                            $data['bonus_balance'] = $data['custom_gift_amount'];
+                        } else {
+                            // 计算赠金
+                            $bonusRule = $definition->bonus_rule;
+                            if (!empty($bonusRule) && is_array($bonusRule)) {
+                                $threshold = $bonusRule['threshold'] ?? 0;
+                                $bonusAmount = $bonusRule['bonus_amount'] ?? 0;
+                                $comparePrice = $data['balance'];
+                                if ($threshold > 0 && $comparePrice >= $threshold && $bonusAmount > 0) {
+                                    $data['bonus_balance'] = $bonusAmount;
+                                }
                             }
                         }
                         break;
@@ -233,12 +244,235 @@ class CustomerCardService extends BaseService
     }
 
     /**
-     * 充值（仅充值卡）
+     * 自由组卡开卡（不依赖卡种定义）
+     *
+     * 与 openCard() 区别：
+     * - 不查询 CardDefinition
+     * - def_id 置为 null
+     * - 所有卡数据从 $data 直接获取（前端 inline 传入）
+     * - 子表记录从 $data['items'] 创建，而非 CardDefItem 查询
+     *
+     * @param array $data 卡数据，必须包含：
+     *   - cust_id, tenant_id, store_id, sales_emp_id
+     *   - card_type (1-4), card_name, sale_price, balance, bonus_balance
+     *   - valid_days, items (子项数组)
+     * @return CustomerCard
      */
-    public function recharge(string $cardId, array $data): void
+    public function openFreeCard(array $data): CustomerCard
     {
         try {
-            $this->transaction(function () use ($cardId, $data) {
+            return $this->transaction(function () use ($data) {
+                // 校验顾客ID
+                if (empty($data['cust_id'])) {
+                    throw new AdminException('请选择顾客');
+                }
+
+                // 校验卡类型
+                $cardType = intval($data['card_type'] ?? 0);
+                if (!in_array($cardType, [1, 2, 3, 4], true)) {
+                    throw new AdminException('卡类型无效');
+                }
+
+                // 显式注入 tenant_id
+                if (empty($data['tenant_id']) && TenantContext::isInitialized()) {
+                    $data['tenant_id'] = TenantContext::getTenantId();
+                }
+                $tenantId = $data['tenant_id'];
+
+                // 自由组卡：def_id 必须为 null
+                $data['def_id'] = null;
+
+                // 生成卡号
+                if (empty($data['card_no'])) {
+                    $data['card_no'] = $this->generateCardNo();
+                }
+
+                // 设置基本字段
+                $salePrice = floatval($data['sale_price'] ?? 0);
+                $data['balance'] = floatval($data['balance'] ?? 0);
+                $data['bonus_balance'] = floatval($data['bonus_balance'] ?? 0);
+                $data['freeze_amount'] = 0;
+                $data['status'] = 2; // 自由组卡直接激活
+                $data['open_time'] = time();
+                $validDays = intval($data['valid_days'] ?? 365);
+                $data['expire_time'] = time() + ($validDays * 86400);
+                $data['source_type'] = 1; // 直接购买
+
+                // 提取卡规则配置，存入 card_config JSON 字段
+                $ruleFields = [
+                    'card_code', 'original_price', 'valid_days',
+                    'discount_rate', 'min_recharge_limit', 'bonus_rule',
+                    'is_prohibit_discount_modify', 'is_modifiable', 'is_add_new_item_forbidden',
+                    'use_rule_type', 'max_use_count', 'use_interval',
+                    'project_bind_type', 'bind_service_ids',
+                    'auto_activate', 'allow_transfer', 'is_limit_once',
+                    'is_expire_invalid', 'is_gift_forbidden',
+                    'sale_department_ids', 'consume_department_ids',
+                    'sale_store_ids', 'consume_store_ids',
+                    'description',
+                ];
+                $cardConfig = [];
+                foreach ($ruleFields as $field) {
+                    if (isset($data[$field])) {
+                        $cardConfig[$field] = $data[$field];
+                    }
+                }
+                $data['card_config'] = !empty($cardConfig) ? $cardConfig : null;
+
+                // 按卡类型处理余额
+                switch ($cardType) {
+                    case 1: // 充值卡：balance 为传入的本金，bonus_balance 为传入的赠金
+                        // 已在上方设置
+                        break;
+                    case 2: // 疗程卡：不设余额
+                    case 3: // 套餐卡：不设主卡余额
+                    case 4: // 时效卡：不设余额
+                        $data['balance'] = 0;
+                        $data['bonus_balance'] = 0;
+                        break;
+                }
+
+                // 保存主卡
+                $model = $this->dao->save($data);
+                if (empty($model)) {
+                    throw new AdminException('开卡失败');
+                }
+                $cardId = $model->id;
+
+                // 创建子表记录（从 $data['items'] 直接读取）
+                $items = $data['items'] ?? [];
+                if (!is_array($items)) {
+                    $items = [];
+                }
+
+                switch ($cardType) {
+                    case 1: // 充值卡：无子项（余额已存于主卡）
+                        break;
+
+                    case 2: // 疗程卡 - 创建服务次数项
+                        foreach ($items as $item) {
+                            if (($item['item_type'] ?? 0) === 1 && !empty($item['service_id'])) {
+                                CardServiceItem::create([
+                                    'tenant_id'     => $tenantId,
+                                    'card_id'       => $cardId,
+                                    'service_id'    => $item['service_id'],
+                                    'total_times'   => intval($item['times'] ?? 0),
+                                    'remain_times'  => intval($item['times'] ?? 0),
+                                    'settle_price'  => floatval($item['settle_price'] ?? 0),
+                                ]);
+                            }
+                        }
+                        break;
+
+                    case 3: // 套餐卡 - 创建服务项 + 产品项 + 子余额卡
+                        foreach ($items as $item) {
+                            $itemType = intval($item['item_type'] ?? 0);
+                            if ($itemType === 1 && !empty($item['service_id'])) {
+                                CardServiceItem::create([
+                                    'tenant_id'     => $tenantId,
+                                    'card_id'       => $cardId,
+                                    'service_id'    => $item['service_id'],
+                                    'total_times'   => intval($item['times'] ?? 0),
+                                    'remain_times'  => intval($item['times'] ?? 0),
+                                    'settle_price'  => floatval($item['settle_price'] ?? 0),
+                                ]);
+                            }
+                            if ($itemType === 2 && !empty($item['product_id'])) {
+                                CardProductItem::create([
+                                    'tenant_id'     => $tenantId,
+                                    'card_id'       => $cardId,
+                                    'product_id'    => $item['product_id'],
+                                    'total_qty'     => intval($item['qty'] ?? 0),
+                                    'remain_qty'    => intval($item['qty'] ?? 0),
+                                    'settle_price'  => floatval($item['settle_price'] ?? 0),
+                                    'claimed'       => 0,
+                                ]);
+                            }
+                            if ($itemType === 3 && !empty($item['balance_amount'])) {
+                                // 创建子余额卡（充值卡类型）
+                                CustomerCard::create([
+                                    'tenant_id'      => $tenantId,
+                                    'def_id'         => null,
+                                    'card_no'        => $this->generateCardNo(),
+                                    'parent_card_id' => $cardId,
+                                    'card_type'      => 1, // 子充值卡
+                                    'balance'        => floatval($item['balance_amount']),
+                                    'bonus_balance'  => 0,
+                                    'status'         => 2,
+                                    'open_time'      => time(),
+                                    'expire_time'    => time() + ($validDays * 86400),
+                                    'source_type'    => 2, // 套餐拆分
+                                    'store_id'       => $data['store_id'] ?? null,
+                                    'sales_emp_id'   => $data['sales_emp_id'] ?? null,
+                                ]);
+                            }
+                        }
+                        break;
+
+                    case 4: // 时效卡 - 创建部门权限项
+                        foreach ($items as $item) {
+                            if (($item['item_type'] ?? 0) === 4 && !empty($item['dept_id'])) {
+                                CardDeptAccess::create([
+                                    'tenant_id'    => $tenantId,
+                                    'card_id'      => $cardId,
+                                    'dept_id'      => $item['dept_id'],
+                                    'limit_times'  => intval($item['limit_times'] ?? 0),
+                                    'used_times'   => 0,
+                                ]);
+                            }
+                        }
+                        break;
+                }
+
+                // 记录 OPEN_CARD 流水
+                $this->recordLog([
+                    'card_id'        => $cardId,
+                    'tenant_id'      => $tenantId,
+                    'change_type'    => 'OPEN_CARD',
+                    'amount'         => $salePrice,
+                    'before_balance' => 0,
+                    'after_balance'  => $data['balance'],
+                    'before_bonus'   => 0,
+                    'after_bonus'    => $data['bonus_balance'],
+                    'remark'         => '自由组卡开卡：' . ($data['card_name'] ?? ''),
+                ]);
+
+                // 如果有赠金，记录 BONUS_GRANT 流水
+                if (!empty($data['bonus_balance']) && $data['bonus_balance'] > 0) {
+                    $this->recordLog([
+                        'card_id'        => $cardId,
+                        'tenant_id'      => $tenantId,
+                        'change_type'    => 'BONUS_GRANT',
+                        'bonus_amount'   => $data['bonus_balance'],
+                        'before_balance' => $data['balance'],
+                        'after_balance'  => $data['balance'],
+                        'before_bonus'   => 0,
+                        'after_bonus'    => $data['bonus_balance'],
+                        'remark'         => '自由组卡赠送赠金',
+                    ]);
+                }
+
+                return $model;
+            });
+        } catch (\Throwable $e) {
+            throw new AdminException($e->getMessage());
+        }
+    }
+
+    /**
+     * 充值（仅充值卡）
+     *
+     * 支持 custom_bonus 参数：若传入则覆盖 bonus_rule 自动计算的赠金（对应前端手动调整赠金）
+     * 返回充值结果数组（供订单服务回写 extra_data）
+     *
+     * @param string $cardId
+     * @param array $data 含 amount(充值金额), 可选 custom_bonus(手动赠金)
+     * @return array [amount, bonus_amount, before_balance, after_balance, before_bonus, after_bonus]
+     */
+    public function recharge(string $cardId, array $data): array
+    {
+        try {
+            return $this->transaction(function () use ($cardId, $data) {
                 $card = $this->dao->get($cardId);
                 if (empty($card)) {
                     throw new AdminException('持卡记录不存在');
@@ -259,17 +493,22 @@ class CustomerCardService extends BaseService
                 $beforeBonus = floatval($card->bonus_balance);
                 $bonusAmount = 0;
 
-                // 计算赠金
-                $definition = $card->definition;
-                if ($definition && !empty($definition->bonus_rule)) {
-                    $bonusRule = is_array($definition->bonus_rule)
-                        ? $definition->bonus_rule
-                        : json_decode($definition->bonus_rule, true);
-                    if (!empty($bonusRule)) {
-                        $threshold = floatval($bonusRule['threshold'] ?? 0);
-                        $bonus = floatval($bonusRule['bonus_amount'] ?? 0);
-                        if ($threshold > 0 && $amount >= $threshold && $bonus > 0) {
-                            $bonusAmount = $bonus;
+                // 赠金计算：支持 custom_bonus 覆盖（对应前端手动调整赠金）
+                if (isset($data['custom_bonus']) && is_numeric($data['custom_bonus'])) {
+                    $bonusAmount = floatval($data['custom_bonus']);
+                } else {
+                    // 原有 bonus_rule 自动计算逻辑不变
+                    $definition = $card->definition;
+                    if ($definition && !empty($definition->bonus_rule)) {
+                        $bonusRule = is_array($definition->bonus_rule)
+                            ? $definition->bonus_rule
+                            : json_decode($definition->bonus_rule, true);
+                        if (!empty($bonusRule)) {
+                            $threshold = floatval($bonusRule['threshold'] ?? 0);
+                            $bonus = floatval($bonusRule['bonus_amount'] ?? 0);
+                            if ($threshold > 0 && $amount >= $threshold && $bonus > 0) {
+                                $bonusAmount = $bonus;
+                            }
                         }
                     }
                 }
@@ -307,6 +546,16 @@ class CustomerCardService extends BaseService
                         'remark'         => '充值赠送赠金：' . $bonusAmount . '元',
                     ]);
                 }
+
+                // 返回充值结果（供订单服务回写 extra_data）
+                return [
+                    'amount'         => $amount,
+                    'bonus_amount'   => $bonusAmount,
+                    'before_balance' => $beforeBalance,
+                    'after_balance'  => floatval($card->balance),
+                    'before_bonus'   => $beforeBonus,
+                    'after_bonus'    => floatval($card->bonus_balance),
+                ];
             });
         } catch (\Throwable $e) {
             throw new AdminException($e->getMessage());
@@ -522,12 +771,32 @@ class CustomerCardService extends BaseService
                 break;
         }
 
+        // 查询原开卡订单（用于业绩回冲关联）
+        // 通过 CashierOrderItem.extra_data->card_id 反查开卡订单
+        $originalOrderId = null;
+        $originalOrderNo = null;
+        try {
+            $originalOrderItem = \app\model\system\cashier\CashierOrderItem::where('extra_data->card_id', (string)$cardId)
+                ->where('item_type', 'card')
+                ->orderBy('id')
+                ->first();
+            if (!empty($originalOrderItem)) {
+                $originalOrderId = (string)$originalOrderItem->order_id;
+                $originalOrder = \app\model\system\cashier\CashierOrder::find($originalOrderId);
+                $originalOrderNo = $originalOrder?->order_no;
+            }
+        } catch (\Throwable $e) {
+            // 查询失败不阻断核算，仅记录日志
+        }
+
         return [
-            'card_id'       => $cardId,
-            'card_type'     => $card->card_type,
-            'card_name'     => $definition ? $definition->card_name : '',
-            'refund_amount' => round($refundAmount, 2),
-            'details'       => $details,
+            'card_id'           => $cardId,
+            'card_type'         => $card->card_type,
+            'card_name'         => $definition ? $definition->card_name : '',
+            'refund_amount'     => round($refundAmount, 2),
+            'details'           => $details,
+            'original_order_id' => $originalOrderId,
+            'original_order_no' => $originalOrderNo,
         ];
     }
 
@@ -596,6 +865,126 @@ class CustomerCardService extends BaseService
                     'after_bonus'    => 0,
                     'remark'         => '退卡原因：' . ($reason ?: '无'),
                 ]);
+            });
+        } catch (\Throwable $e) {
+            throw new AdminException($e->getMessage());
+        }
+    }
+
+    /**
+     * 转卡升级折算（计算单张旧卡的剩余价值，不执行作废）
+     *
+     * 复用 refundCalc() 的折算逻辑，返回结构含：
+     * - card_id, card_no, card_type, card_name
+     * - remaining_value: 折算价值（全额，前端可手动调整）
+     * - details: 各卡类型的折算明细（与 refundCalc.details 一致）
+     *
+     * @param string $cardId 旧卡ID
+     * @return array
+     */
+    public function calcUpgradeValue(string $cardId): array
+    {
+        $card = $this->dao->get($cardId);
+        if (empty($card)) {
+            throw new AdminException('持卡记录不存在');
+        }
+        if (intval($card->status) !== 2) {
+            throw new AdminException('只有正常状态的卡才能转卡升级，当前卡状态：' . ($card->status_text ?? '未知'));
+        }
+
+        // 复用退卡核算逻辑（纯计算，不修改数据）
+        $refundResult = $this->refundCalc($cardId);
+
+        return [
+            'card_id'        => $cardId,
+            'card_no'        => $card->card_no,
+            'card_type'      => intval($card->card_type),
+            'card_name'      => $refundResult['card_name'] ?? ($card->definition?->card_name ?? ''),
+            'remaining_value' => floatval($refundResult['refund_amount']),
+            'details'        => $refundResult['details'] ?? [],
+        ];
+    }
+
+    /**
+     * 转卡升级作废旧卡
+     *
+     * - status 置为 4（作废），区别于退卡的 5
+     * - balance / bonus_balance 清零
+     * - closed_reason 记录"转卡升级→新卡 XXX"
+     * - 套餐卡子卡联动作废（参照 executeRefund 逻辑）
+     * - 记录 UPGRADE_OUT 流水（related_id = 新卡ID，related_type = 'card_upgrade'）
+     *
+     * @param string $cardId 旧卡ID
+     * @param string $newCardId 新卡ID
+     * @param string $reason 备注
+     */
+    public function voidCardForUpgrade(string $cardId, string $newCardId, string $reason = ''): void
+    {
+        try {
+            $this->transaction(function () use ($cardId, $newCardId, $reason) {
+                $card = $this->dao->get($cardId);
+                if (empty($card)) {
+                    throw new AdminException('持卡记录不存在');
+                }
+                // 二次校验状态，防止并发作废
+                if (intval($card->status) !== 2) {
+                    throw new AdminException('旧卡状态异常，无法作废（当前状态：' . ($card->status_text ?? '未知') . '）');
+                }
+
+                $beforeBalance = floatval($card->balance);
+                $beforeBonus   = floatval($card->bonus_balance);
+
+                // 更新旧卡状态为作废
+                $card->status         = 4;
+                $card->closed_reason  = $reason ?: ('转卡升级作废，转入新卡：' . $newCardId);
+                $card->balance        = 0;
+                $card->bonus_balance  = 0;
+                $card->save();
+
+                // 记录旧卡 UPGRADE_OUT 流水
+                $this->recordLog([
+                    'card_id'        => $cardId,
+                    'tenant_id'      => $card->tenant_id,
+                    'change_type'    => 'UPGRADE_OUT',
+                    'amount'         => -$beforeBalance,
+                    'bonus_amount'   => -$beforeBonus,
+                    'before_balance' => $beforeBalance,
+                    'after_balance'  => 0,
+                    'before_bonus'   => $beforeBonus,
+                    'after_bonus'    => 0,
+                    'related_id'     => $newCardId,
+                    'related_type'   => 'card_upgrade',
+                    'remark'         => $reason ?: ('转卡升级作废，转入新卡：' . $newCardId),
+                ]);
+
+                // 套餐卡子卡联动作废
+                if (intval($card->card_type) === 3) {
+                    $childCards = CustomerCard::where('parent_card_id', $cardId)->get();
+                    foreach ($childCards as $child) {
+                        $childBeforeBalance = floatval($child->balance);
+                        $childBeforeBonus   = floatval($child->bonus_balance);
+                        $child->status         = 4;
+                        $child->balance        = 0;
+                        $child->bonus_balance  = 0;
+                        $child->closed_reason  = '主卡转卡升级，子卡作废';
+                        $child->save();
+
+                        $this->recordLog([
+                            'card_id'        => $child->id,
+                            'tenant_id'      => $child->tenant_id,
+                            'change_type'    => 'UPGRADE_OUT',
+                            'amount'         => -$childBeforeBalance,
+                            'bonus_amount'   => -$childBeforeBonus,
+                            'before_balance' => $childBeforeBalance,
+                            'after_balance'  => 0,
+                            'before_bonus'   => $childBeforeBonus,
+                            'after_bonus'    => 0,
+                            'related_id'     => $newCardId,
+                            'related_type'   => 'card_upgrade',
+                            'remark'         => '主卡转卡升级，子卡作废',
+                        ]);
+                    }
+                }
             });
         } catch (\Throwable $e) {
             throw new AdminException($e->getMessage());

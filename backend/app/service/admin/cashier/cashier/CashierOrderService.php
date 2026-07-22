@@ -143,7 +143,7 @@ class CashierOrderService extends BaseService
             unset($data['items'], $data['performances'], $data['person_counts']);
 
             $tenantId   = $data['tenant_id'] ?? '';
-            $storeId    = $data['store_id'] ?? '';
+            $storeId    = $data['store_id'] ?? request()->header('X-Store-Id', '');
             $customerId = $data['customer_id'] ?? '';
 
             return $this->transaction(function () use ($data, $items, $performances, $personCounts, $debtAmount, $tenantId, $storeId, $customerId) {
@@ -176,6 +176,7 @@ class CashierOrderService extends BaseService
                     $pcData['store_id']   = $storeId;
                     $pcData['customer_id'] = $customerId;
                     $pcData['order_id']   = $orderId;
+                    $pcData['date']       = $data['order_date'] ?? date('Y-m-d');
                     CashierPersonCount::create($pcData);
                 }
 
@@ -281,7 +282,7 @@ class CashierOrderService extends BaseService
             unset($data['items'], $data['performances'], $data['person_counts'], $data['id'], $data['order_no']);
 
             $tenantId   = $data['tenant_id'] ?? $order->tenant_id;
-            $storeId    = $data['store_id'] ?? $order->store_id;
+            $storeId    = $data['store_id'] ?? $order->store_id ?? request()->header('X-Store-Id', '');
             $customerId = $data['customer_id'] ?? $order->customer_id;
 
             return $this->transaction(function () use ($id, $order, $data, $items, $performances, $personCounts, $debtAmount, $tenantId, $storeId, $customerId) {
@@ -312,6 +313,7 @@ class CashierOrderService extends BaseService
                     $pcData['store_id']   = $storeId;
                     $pcData['customer_id'] = $customerId;
                     $pcData['order_id']   = $id;
+                    $pcData['date']       = $data['order_date'] ?? $order->order_date ?? date('Y-m-d');
                     CashierPersonCount::create($pcData);
                 }
 
@@ -387,6 +389,46 @@ class CashierOrderService extends BaseService
                     ->first();
                 if ($debt) {
                     $debt->status = 3;
+                    $debt->save();
+                }
+            });
+        } catch (\Throwable $e) {
+            throw new AdminException($e->getMessage());
+        }
+    }
+
+    /**
+     * 反审核订单 - 仅已审核（status=1）订单可反审核
+     *
+     * @param string $id 订单ID
+     * @return void
+     */
+    public function unauditOrder(string $id): void
+    {
+        try {
+            $this->transaction(function () use ($id) {
+                $order = $this->dao->get($id);
+                if (empty($order)) {
+                    throw new AdminException('订单不存在');
+                }
+                if ((int)$order->status !== 1) {
+                    throw new AdminException('订单非已审核状态，无法反审核');
+                }
+
+                $this->dao->update($id, [
+                    'status'          => 0,
+                    'audit_user_id'   => null,
+                    'audit_user_name' => null,
+                    'audit_time'      => null,
+                ]);
+
+                // 恢复关联欠款记录状态（3-已取消 → 1-待还款）
+                $debt = CustomerDebt::where('related_id', $id)
+                    ->where('debt_type', 1)
+                    ->where('status', 3)
+                    ->first();
+                if ($debt) {
+                    $debt->status = 1;
                     $debt->save();
                 }
             });

@@ -65,6 +65,12 @@
       "post_name": "Please select post",
       "role_name": "Please select role",
       "remark": "Please enter remark"
+    },
+    "help": {
+      "dept_name": "User can belong to multiple departments for cross-department collaboration and data permission filtering",
+      "post_name": "User can hold multiple positions for multi-role work",
+      "main_dept_name": "Primary department for display and default data assignment",
+      "main_post_name": "Primary position for permission control and performance tracking"
     }
   },
   "action": {

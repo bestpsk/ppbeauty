@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 
 import { Page } from '#/components/page';
 
@@ -23,8 +23,12 @@ import { CashierOrderService } from '#/api/cashier/order';
 import type { CashierServiceRecordRow } from '#/api/cashier/types';
 import { CustomerService } from '#/api/member/customer';
 import { DeptService } from '#/api/hr/dept';
+import { useStoreStore } from '#/store/modules/store';
 
 import CashierPanel from './components/cashier-panel.vue';
+
+// ===== 门店状态 =====
+const storeStore = useStoreStore();
 
 // ===== 部门列表（传给 CashierPanel） =====
 const departments = ref<any[]>([]);
@@ -44,15 +48,55 @@ const loadDepartments = async () => {
 const customerOptions = ref<any[]>([]);
 const customerLoading = ref(false);
 const selectedCustomerId = ref<string>('');
+const recentCustomersLoaded = ref(false);
+
+// 跨店消费（勾选后查找顾客时显示租户下所有门店顾客）
+const crossStore = ref(false);
+
+// 加载近期消费顾客（下拉框展开时默认显示）
+const loadRecentCustomers = async () => {
+  if (recentCustomersLoaded.value) return; // 已加载过不重复请求
+  customerLoading.value = true;
+  try {
+    const res = await CustomerService.getRecentCustomers(20, crossStore.value);
+    customerOptions.value = res?.items ?? res?.data ?? res ?? [];
+    recentCustomersLoaded.value = true;
+  } catch (e) {
+    console.error('加载近期顾客失败', e);
+    customerOptions.value = [];
+  } finally {
+    customerLoading.value = false;
+  }
+};
+
+// 下拉框展开/收起时触发
+const onCustomerDropdownVisible = (visible: boolean) => {
+  if (visible && !recentCustomersLoaded.value) {
+    loadRecentCustomers();
+  }
+};
+
+// 输入框聚焦时也触发加载（兜底）
+const onCustomerInputFocus = () => {
+  if (!recentCustomersLoaded.value) {
+    loadRecentCustomers();
+  }
+};
 
 const searchCustomers = async (query: string) => {
   if (!query) {
-    customerOptions.value = [];
+    // 空输入时恢复近期顾客列表
+    if (!recentCustomersLoaded.value) {
+      await loadRecentCustomers();
+    }
     return;
   }
   customerLoading.value = true;
   try {
-    const res = await CustomerService.getOptions({ keyword: query });
+    const res = await CustomerService.getOptions({
+      keyword: query,
+      cross_store: crossStore.value ? 1 : 0,
+    });
     customerOptions.value = res?.items ?? res?.data ?? res ?? [];
   } catch (e) {
     console.error('搜索顾客失败', e);
@@ -61,6 +105,14 @@ const searchCustomers = async (query: string) => {
     customerLoading.value = false;
   }
 };
+
+// 监听跨店消费切换：重置顾客列表并重新加载
+watch(crossStore, () => {
+  customerOptions.value = [];
+  recentCustomersLoaded.value = false;
+  selectedCustomerId.value = '';
+  loadRecentCustomers();
+});
 
 // ===== Tab 管理 =====
 interface CashierTab {
@@ -143,6 +195,22 @@ const handleWalkInCashier = () => {
   activeTab.value = tab.key;
 };
 
+const handleCustomerQuickCreated = (
+  customer: { id: string; phone: string; real_name: string },
+  tab: CashierTab,
+) => {
+  // 更新当前散客 tab 的客户信息（保留 tab.key 避免组件重建丢失已选数据）
+  const targetTab = cashierTabs.value.find((t) => t.key === tab.key);
+  if (!targetTab) return;
+  targetTab.customerId = customer.id;
+  targetTab.customer = {
+    real_name: customer.real_name || customer.phone,
+    phone: customer.phone,
+  };
+  targetTab.title = customer.real_name || `客户${customer.phone.slice(-4)}`;
+  // CashierPanel 的 watch customerId 会自动加载新客户详情
+};
+
 const handleCreateCustomer = () => {
   ElMessage.info('创建客户功能待对接');
 };
@@ -169,9 +237,6 @@ const serviceProgressOptions = [
   '退单',
   '挂单',
 ];
-
-// 跨店消费（框架阶段禁用）
-const crossStore = ref(false);
 
 // ===== 服务记录列表 =====
 const serviceRecords = ref<CashierServiceRecordRow[]>([]);
@@ -337,11 +402,33 @@ const handleOrderPending = () => {
   router.push('/cashier/order-management');
 };
 
+// ===== 监听门店切换：关闭已打开 Tab + 刷新所有数据 =====
+watch(
+  () => storeStore.currentStoreId,
+  (newId, oldId) => {
+    if (!newId || newId === oldId) return;
+    // 关闭所有已打开的收银 Tab（只保留服务收银列表）
+    cashierTabs.value = [];
+    activeTab.value = 'service-list';
+    // 重置顾客搜索状态
+    selectedCustomerId.value = '';
+    customerOptions.value = [];
+    recentCustomersLoaded.value = false;
+    // 重新加载所有数据
+    loadDepartments();
+    loadPendingList();
+    loadServiceRecords();
+    loadRecentCustomers();
+  },
+);
+
 // ===== 生命周期 =====
 onMounted(() => {
   loadDepartments();
   loadPendingList();
   loadServiceRecords();
+  // 预加载近期消费顾客（点击搜索框时立即可见）
+  loadRecentCustomers();
 });
 </script>
 
@@ -379,6 +466,8 @@ onMounted(() => {
             clearable
             :remote-method="searchCustomers"
             :loading="customerLoading"
+            @visible-change="onCustomerDropdownVisible"
+            @focus="onCustomerInputFocus"
             @change="handleCustomerSelect"
           >
             <template #prefix>
@@ -390,11 +479,23 @@ onMounted(() => {
               :key="opt.value"
               :label="opt.label"
               :value="opt.value"
-            />
+            >
+              <div class="customer-option">
+                <span>{{ opt.label }}</span>
+                <ElTag
+                  v-if="crossStore && opt.store_name"
+                  size="small"
+                  type="info"
+                  class="ml-2"
+                >
+                  {{ opt.store_name }}
+                </ElTag>
+              </div>
+            </ElOption>
           </ElSelect>
 
           <!-- 跨店消费 -->
-          <ElCheckbox v-model="crossStore" disabled>跨店消费</ElCheckbox>
+          <ElCheckbox v-model="crossStore">跨店消费</ElCheckbox>
 
           <div class="flex-1" />
 
@@ -506,6 +607,7 @@ onMounted(() => {
           :pending-data="tab.pendingData"
           @order-created="handleOrderCreated"
           @order-pending="handleOrderPending"
+          @customer-quick-created="(c: any) => handleCustomerQuickCreated(c, tab)"
         />
       </ElTabPane>
     </ElTabs>
@@ -514,11 +616,33 @@ onMounted(() => {
 
 <style scoped>
 .member-search-select {
-  width: 240px;
+  width: 320px;
 }
 
 .member-search-select :deep(.el-select__wrapper) {
   background: var(--el-fill-color-light);
   border-radius: 18px;
+  padding-left: 0;
+}
+
+/* 会员收银标题底色区分 */
+.member-search-select :deep(.el-select__prefix) {
+  background-color: hsl(var(--primary) / 0.1);
+  color: hsl(var(--primary));
+  padding: 0 12px;
+  margin-right: 8px;
+  border-radius: 14px 0 0 14px;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+/* 顾客选项样式（跨店消费时显示门店 Tag） */
+.customer-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
 }
 </style>

@@ -226,6 +226,8 @@ import {
   GROUP_LABELS,
   type PrintSettingItem,
 } from '#/api/system/print-setting/types';
+import { useSiteConfigStore } from '#/store/modules/site-config';
+import { useStoreStore } from '#/store/modules/store';
 
 const loading = ref(false);
 const saving = ref(false);
@@ -234,6 +236,8 @@ const selectedKeys = ref<string[]>([]);
 const activeTab = ref('cash');
 const showWelcomeMsg = ref(false);
 const welcomeMsg = ref('');
+const storeStore = useStoreStore();
+const siteConfigStore = useSiteConfigStore();
 
 // 按分组整理设置项
 const groupedSettings = computed(() => {
@@ -293,8 +297,18 @@ const formatPrice = (price: number | string): string => {
 
 // 预览用的模拟数据
 const previewData = computed(() => {
+  const enterpriseName = siteConfigStore.getCurrentConfig().title || '';
+  const currentStore = storeStore.storeOptions.find(
+    (item) => String(item.value) === String(storeStore.currentStoreId),
+  );
+  const storeName = currentStore?.label || '';
+  const displayStoreName =
+    enterpriseName && storeName
+      ? `${enterpriseName}（${storeName}）`
+      : enterpriseName || storeName || '示例美容院';
+
   const baseData: Record<string, any> = {
-    storeName: '示例美容院',
+    storeName: displayStoreName,
     orderNo: 'ORD20260716001',
     customerName: '王女士',
     customerPhone: '138****8888',
@@ -367,7 +381,7 @@ const previewData = computed(() => {
     };
   }
 
-  // 默认现金消费
+  // 默认付款消费
   return {
     ...baseData,
     items: [

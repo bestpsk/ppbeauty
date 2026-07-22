@@ -37,6 +37,7 @@ class Admin extends BaseModel
 
     protected $appends = ['created_date', 'updated_date'];
 
+    protected $hidden = ['password'];
 
     protected $casts = [
         'backend_setting' => 'array',

@@ -26,6 +26,25 @@ class EmployeeService extends BaseService
     }
 
     /**
+     * 重写列表查询：加载职位关联并追加 main_post_name 字段
+     */
+    public function selectList(array $where, string|array $field = '*', int $page = 0, int $limit = 0, string $order = '', array $with = [], bool $search = false, ?array $withoutScopes = null): ?\Illuminate\Support\Collection
+    {
+        if (empty($with)) {
+            $with = ['mainInfo.mainPost'];
+        }
+        $result = $this->dao->selectList($where, $field, $page, $limit, $order, $with, $search, $withoutScopes);
+
+        if ($result) {
+            $result->each(function ($item) {
+                $item->main_post_name = $item->mainInfo?->mainPost?->name ?? '';
+            });
+        }
+
+        return $result;
+    }
+
+    /**
      * 创建员工
      */
     public function save(array $data): ?Admin

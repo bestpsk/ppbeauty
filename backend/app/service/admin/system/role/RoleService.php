@@ -305,15 +305,18 @@ class RoleService extends BaseService
     {
         try {
             $this->transaction(function () use ($id, $data) {
-                $scope = $data['scopes'] ?? [];
+                $scope     = $data['scopes'] ?? [];
+                $storeIds  = $data['store_scopes'] ?? [];
                 $model = $this->dao->get($id);
                 PropertyCopier::copyProperties((object)$data, $model);
                 if (!empty($model)) {
                     $model->save();
                     if ($model->data_scope !== 2) {
                         $scope = [];
+                        $storeIds = [];
                     }
                     $model->scopes()->sync($scope);
+                    $model->scopeStores()->sync($storeIds);
                 }
                 $this->cacheDriver()->delete(self::CACHE_ALL_ROLES_DATA);
             });

@@ -27,6 +27,7 @@ use app\schema\request\IdRequest;
 use app\scope\global\AccessPermissionScope;
 use app\service\admin\system\org\DeptService;
 use app\service\admin\system\role\RoleService;
+use app\service\admin\system\store\StoreService;
 use core\foundation\exception\handler\AdminException;
 use core\foundation\tool\Json;
 use madong\swagger\annotation\response\PageResponse;
@@ -78,7 +79,7 @@ final class RoleController extends Crud
     {
         try {
             $id   = $request->route->param('id');
-            $data = $this->service->get($id, ['*'], ['scopes']);
+            $data = $this->service->get($id, ['*'], ['scopes', 'scopeStores']);
             if (empty($data)) {
                 throw new AdminException('数据未找到', 400);
             }
@@ -206,7 +207,7 @@ final class RoleController extends Crud
     {
         try {
             $id   = $request->route->param('id');
-            $data = $this->inputFilter($request->all(), ['scopes']);
+            $data = $this->inputFilter($request->all(), ['scopes', 'store_scopes']);
             $data['id'] = $id;
             if (isset($this->validate) && $this->validate) {
                 if (!$this->validate->scene('data-scope')->check($data)) {
@@ -253,6 +254,23 @@ final class RoleController extends Crud
             $service = Container::make(DeptService::class);
             $iterm   = $service->selectList([], ['id', 'pid', 'name'], 0, 0, 'created_at', [], false, [AccessPermissionScope::class]);
             return $this->formatTree($iterm);
+        } catch (\Throwable $e) {
+            return Json::fail($e->getMessage());
+        }
+    }
+
+    #[OA\Get(
+        path: '/system/role/scope/store',
+        summary: '获取门店权限列表',
+        tags: ['角色管理']
+    )]
+    public function getStoreScope(Request $request): \support\Response
+    {
+        try {
+            /** @var StoreService $service */
+            $service = Container::make(StoreService::class);
+            $list    = $service->selectList([], ['id', 'name', 'code'], 0, 0, 'created_at', [], false);
+            return Json::success('ok', $list->toArray());
         } catch (\Throwable $e) {
             return Json::fail($e->getMessage());
         }

@@ -13,6 +13,10 @@ export const StoreService = {
     return requestClient.get(baseUrl, { params });
   },
 
+  getAccessible(): Promise<StoreOptions[]> {
+    return requestClient.get(`${baseUrl}/accessible`);
+  },
+
   getDepts(storeId: string): Promise<any[]> {
     return requestClient.get(`${baseUrl}/${storeId}/depts`);
   },
