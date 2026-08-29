@@ -16,6 +16,7 @@ use app\model\system\customer\CustomerDebt;
 use core\business\tenant\context\TenantContext;
 use core\foundation\base\BaseService;
 use core\foundation\exception\handler\AdminException;
+use Illuminate\Database\Eloquent\Collection;
 use support\Container;
 
 /**
@@ -26,6 +27,36 @@ class CashierOrderService extends BaseService
     public function __construct(CashierOrderDao $dao)
     {
         $this->dao = $dao;
+    }
+
+    /**
+     * 查询列表（重写：默认加载订单明细，用于消费记录弹窗展示消费内容）
+     *
+     * 精简 orderItem 字段，避免 extra_data 等大字段返回。
+     *
+     * @param array        $where
+     * @param string|array $field
+     * @param int          $page
+     * @param int          $limit
+     * @param string       $order
+     * @param array        $with
+     * @param bool         $search
+     * @param array|null   $withoutScopes
+     *
+     * @return Collection|null
+     */
+    public function selectList(
+        array $where,
+        string|array $field = '*',
+        int $page = 0,
+        int $limit = 0,
+        string $order = '',
+        array $with = [],
+        bool $search = false,
+        ?array $withoutScopes = null
+    ): ?Collection {
+        $with[] = 'orderItem:id,order_id,item_name,quantity,unit_price,total_price';
+        return $this->dao->selectList($where, $field, $page, $limit, $order, $with, $search, $withoutScopes);
     }
 
     /**

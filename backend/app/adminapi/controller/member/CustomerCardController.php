@@ -85,6 +85,27 @@ final class CustomerCardController extends Crud
     }
 
     #[OA\Get(
+        path: '/member/customer-card/balance/{customerId}',
+        summary: '顾客卡余列表（按卡类型分组）',
+        tags: ['卡项管理'],
+    )]
+    #[Permission(code: 'member:customer-card:list')]
+    #[SimpleResponse]
+    public function balance(Request $request): \support\Response
+    {
+        try {
+            $customerId = $request->route->param('customerId');
+            if (empty($customerId)) {
+                throw new AdminException('参数错误');
+            }
+            $data = $this->service->getCardBalanceList($customerId);
+            return Json::success('ok', $data);
+        } catch (\Throwable $e) {
+            return Json::fail($e->getMessage());
+        }
+    }
+
+    #[OA\Get(
         path: '/member/customer-card/{id}',
         summary: '持卡详情',
         tags: ['卡项管理'],

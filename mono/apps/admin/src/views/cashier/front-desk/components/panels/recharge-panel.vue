@@ -1242,6 +1242,61 @@ const getSwipeDefBinds = (def: any): any[] => {
   return def.binds || [];
 };
 
+// 构建可购买卡种的单行包含摘要
+const buildSwipePurchaseSummary = (def: any): string => {
+  const type = Number(def.card_type);
+  if (type === 2) {
+    const services = getSwipeDefServices(def);
+    if (services.length === 0) return '';
+    if (services.length === 1) {
+      return `${services[0].service_name || '-'} ×${services[0].times || 1}`;
+    }
+    return `${services.length} 个服务项目`;
+  }
+  if (type === 3) {
+    const services = getSwipeDefServices(def);
+    const products = getSwipeDefProducts(def);
+    const parts: string[] = [];
+    if (services.length > 0) parts.push(`${services.length} 个服务`);
+    if (products.length > 0) parts.push(`${products.length} 个产品`);
+    return parts.join(' / ');
+  }
+  if (type === 4) {
+    const binds = getSwipeDefBinds(def);
+    if (binds.length === 0) return '';
+    if (binds.length === 1) {
+      return binds[0].service_name || binds[0].product_name || '-';
+    }
+    return `${binds.length} 个绑定项目`;
+  }
+  return '';
+};
+
+// 构建可购买卡种的完整项目/产品 tooltip 内容
+const buildSwipePurchaseTooltip = (def: any): string[] => {
+  const type = Number(def.card_type);
+  const lines: string[] = [];
+  if (type === 2 || type === 3) {
+    const services = getSwipeDefServices(def);
+    const products = getSwipeDefProducts(def);
+    services.forEach((it: any) => {
+      lines.push(`项目：${it.service_name || '-'} ×${it.times || 1}`);
+    });
+    products.forEach((it: any) => {
+      lines.push(`产品：${it.product_name || '-'} ×${it.qty || 1}`);
+    });
+  }
+  if (type === 4) {
+    const binds = getSwipeDefBinds(def);
+    binds.forEach((bd: any) => {
+      const label = bd.service_id ? '项目' : '产品';
+      const name = bd.service_name || bd.product_name || '-';
+      lines.push(`${label}：${name}`);
+    });
+  }
+  return lines;
+};
+
 const isTempSwipePaymentSelected = (id: any): boolean =>
   tempSwipePaymentIds.value.includes(String(id));
 
@@ -2362,46 +2417,53 @@ onMounted(() => {
             :image-size="60"
           />
           <div v-else class="swipe-payment-list">
-            <div
+            <ElTooltip
               v-for="card in swipeRechargeCards"
               :key="card.id"
-              class="swipe-card-item swipe-payment-item"
-              :class="{
-                'is-selected': isTempSwipePaymentSelected(card.id),
-                'is-insufficient': getSwipeCardAvailable(card) <= 0,
-              }"
-              @click="!isSwipePaymentLocked(card.id) && toggleTempSwipePayment(card.id)"
+              placement="top"
+              :show-after="300"
             >
-              <div class="swipe-item-header">
-                <Coins style="width: 14px; height: 14px; color: #67c23a" />
-                <span class="swipe-card-name">{{ card.definition?.card_name || '充值卡' }}</span>
-                <ElTag v-if="isTempSwipePaymentSelected(card.id)" size="small" type="success">已选</ElTag>
+              <template #content>
+                <div class="swipe-card-tooltip">
+                  <div>卡号：{{ card.card_no || '-' }}</div>
+                  <div>本金：¥{{ formatPrice(card.balance) }}</div>
+                  <div>赠金：¥{{ formatPrice(card.bonus_balance) }}</div>
+                  <div>可用：¥{{ formatPrice(getSwipeCardAvailable(card)) }}</div>
+                  <div>折扣：{{ getSwipeDiscountText(card) }}</div>
+                  <div>赠金规则：{{ getSwipeBonusRuleText(card) }}</div>
+                </div>
+              </template>
+              <div
+                class="swipe-card-item swipe-payment-item"
+                :class="{
+                  'is-selected': isTempSwipePaymentSelected(card.id),
+                  'is-insufficient': getSwipeCardAvailable(card) <= 0,
+                }"
+                @click="!isSwipePaymentLocked(card.id) && toggleTempSwipePayment(card.id)"
+              >
+                <div class="swipe-item-header">
+                  <Coins style="width: 14px; height: 14px; color: #67c23a" />
+                  <span class="swipe-card-name">{{ card.definition?.card_name || '充值卡' }}</span>
+                  <ElTag v-if="isTempSwipePaymentSelected(card.id)" size="small" type="success">已选</ElTag>
+                </div>
+                <div class="swipe-item-row">
+                  <span class="swipe-row-label">本金</span>
+                  <span class="swipe-row-value">¥{{ formatPrice(card.balance) }}</span>
+                </div>
+                <div class="swipe-item-row">
+                  <span class="swipe-row-label">赠金</span>
+                  <span class="swipe-row-value">¥{{ formatPrice(card.bonus_balance) }}</span>
+                </div>
+                <div class="swipe-item-row swipe-total-row">
+                  <span class="swipe-row-label">可用</span>
+                  <span class="swipe-row-value swipe-balance">¥{{ formatPrice(getSwipeCardAvailable(card)) }}</span>
+                </div>
+                <div class="swipe-item-row">
+                  <span class="swipe-row-label">折扣</span>
+                  <span class="swipe-row-value">{{ getSwipeDiscountText(card) }}</span>
+                </div>
               </div>
-              <div class="swipe-item-row">
-                <span class="swipe-row-label">卡号</span>
-                <span class="swipe-row-value">{{ card.card_no || '-' }}</span>
-              </div>
-              <div class="swipe-item-row">
-                <span class="swipe-row-label">本金</span>
-                <span class="swipe-row-value">¥{{ formatPrice(card.balance) }}</span>
-              </div>
-              <div class="swipe-item-row">
-                <span class="swipe-row-label">赠金</span>
-                <span class="swipe-row-value">¥{{ formatPrice(card.bonus_balance) }}</span>
-              </div>
-              <div class="swipe-item-row swipe-total-row">
-                <span class="swipe-row-label">可用</span>
-                <span class="swipe-row-value swipe-balance">¥{{ formatPrice(getSwipeCardAvailable(card)) }}</span>
-              </div>
-              <div class="swipe-item-row">
-                <span class="swipe-row-label">折扣</span>
-                <span class="swipe-row-value">{{ getSwipeDiscountText(card) }}</span>
-              </div>
-              <div class="swipe-item-row">
-                <span class="swipe-row-label">赠金规则</span>
-                <span class="swipe-row-value">{{ getSwipeBonusRuleText(card) }}</span>
-              </div>
-            </div>
+            </ElTooltip>
           </div>
         </ElCard>
 
@@ -2420,69 +2482,52 @@ onMounted(() => {
             :image-size="60"
           />
           <div v-else class="swipe-purchase-grid">
-            <div
+            <ElTooltip
               v-for="def in filteredSwipeCardOptions"
               :key="def.id"
-              class="swipe-card-item swipe-purchase-item"
-              :class="{ 'is-selected': isTempSwipePurchased(def.id) }"
-              @click="toggleTempSwipePurchase(def.id)"
+              placement="top"
+              :show-after="300"
+              :disabled="buildSwipePurchaseTooltip(def).length === 0"
             >
-              <div class="swipe-item-header">
-                <component
-                  :is="getSwipeCardTypeIcon(def.card_type)"
-                  style="width: 14px; height: 14px"
-                  :style="{ color: getSwipeCardTypeColor(def.card_type) }"
-                />
-                <span class="swipe-card-name">{{ def.card_name }}</span>
-                <ElTag size="small" :type="getSwipeCardTypeTag(def.card_type)">
-                  {{ getSwipeCardTypeLabel(def.card_type) }}
-                </ElTag>
-              </div>
-              <div class="swipe-item-row">
-                <span class="swipe-row-label">售价</span>
-                <span class="swipe-row-value swipe-price">¥{{ formatPrice(def.sale_price) }}</span>
-              </div>
-              <div v-if="def.valid_days" class="swipe-item-row">
-                <span class="swipe-row-label">有效期</span>
-                <span class="swipe-row-value">{{ def.valid_days }} 天</span>
-              </div>
-
-              <!-- 疗程卡/套餐卡：展示 items 中的项目×次数、产品×数量 -->
-              <template v-if="[2, 3].includes(Number(def.card_type))">
-                <div
-                  v-for="it in getSwipeDefServices(def)"
-                  :key="`svc-${it.id}`"
-                  class="swipe-item-row swipe-content-row"
-                >
-                  <span class="swipe-row-label">项目</span>
-                  <span class="swipe-row-value">{{ it.service_name || '-' }} ×{{ it.times || 1 }}</span>
-                </div>
-                <div
-                  v-for="it in getSwipeDefProducts(def)"
-                  :key="`prd-${it.id}`"
-                  class="swipe-item-row swipe-content-row"
-                >
-                  <span class="swipe-row-label">产品</span>
-                  <span class="swipe-row-value">{{ it.product_name || '-' }} ×{{ it.qty || 1 }}</span>
+              <template #content>
+                <div class="swipe-card-tooltip">
+                  <div v-for="(line, idx) in buildSwipePurchaseTooltip(def)" :key="idx">{{ line }}</div>
                 </div>
               </template>
-
-              <!-- 时效卡：展示 binds 绑定的项目/产品 -->
-              <template v-else-if="Number(def.card_type) === 4">
-                <div
-                  v-for="bd in getSwipeDefBinds(def)"
-                  :key="`bind-${bd.id}`"
-                  class="swipe-item-row swipe-content-row"
-                >
-                  <span class="swipe-row-label">{{ bd.service_id ? '项目' : '产品' }}</span>
-                  <span class="swipe-row-value">{{ bd.service_name || bd.product_name || '-' }}</span>
+              <div
+                class="swipe-card-item swipe-purchase-item"
+                :class="{ 'is-selected': isTempSwipePurchased(def.id) }"
+                @click="toggleTempSwipePurchase(def.id)"
+              >
+                <div class="swipe-item-header">
+                  <component
+                    :is="getSwipeCardTypeIcon(def.card_type)"
+                    style="width: 14px; height: 14px"
+                    :style="{ color: getSwipeCardTypeColor(def.card_type) }"
+                  />
+                  <span class="swipe-card-name">{{ def.card_name }}</span>
+                  <ElTag size="small" :type="getSwipeCardTypeTag(def.card_type)">
+                    {{ getSwipeCardTypeLabel(def.card_type) }}
+                  </ElTag>
                 </div>
-              </template>
+                <div class="swipe-item-row">
+                  <span class="swipe-row-label">售价</span>
+                  <span class="swipe-row-value swipe-price">¥{{ formatPrice(def.sale_price) }}</span>
+                </div>
+                <div v-if="def.valid_days" class="swipe-item-row">
+                  <span class="swipe-row-label">有效期</span>
+                  <span class="swipe-row-value">{{ def.valid_days }} 天</span>
+                </div>
+                <div v-if="buildSwipePurchaseSummary(def)" class="swipe-item-row swipe-content-row">
+                  <span class="swipe-row-label">包含</span>
+                  <span class="swipe-row-value swipe-summary">{{ buildSwipePurchaseSummary(def) }}</span>
+                </div>
 
-              <div v-if="isTempSwipePurchased(def.id)" class="swipe-check-mark">
-                <Check style="width: 12px; height: 12px" />
+                <div v-if="isTempSwipePurchased(def.id)" class="swipe-check-mark">
+                  <Check style="width: 12px; height: 12px" />
+                </div>
               </div>
-            </div>
+            </ElTooltip>
           </div>
         </ElCard>
       </div>
@@ -3353,9 +3398,38 @@ onMounted(() => {
   color: var(--el-text-color-regular);
 }
 
-/* 卡片最小高度统一，避免内容多寡导致高低不齐 */
+/* 卡片高度统一，避免内容多寡导致高低不齐 */
 .swipe-dialog .swipe-card-item {
-  min-height: 120px;
+  height: 150px;
+  min-height: 150px;
+  max-height: 150px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+/* 卡片内容区域自适应 */
+.swipe-dialog .swipe-card-item > div:not(.swipe-check-mark) {
+  flex-shrink: 0;
+}
+
+/* 摘要文字单行截断 */
+.swipe-dialog .swipe-summary {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+/* 划卡卡片悬停 tooltip */
+.swipe-card-tooltip {
+  max-width: 260px;
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.swipe-card-tooltip div {
+  word-break: break-all;
 }
 
 /* ===== 主面板划卡结算区 ===== */

@@ -108,6 +108,11 @@ export const CashierOrderService = {
     return requestClient.get(`${baseUrl}/card-upgrade/old-cards/${customerId}`);
   },
 
+  // 获取顾客卡余详情（按卡类型分组：充值卡/疗程卡/套餐卡/时效卡）
+  getCustomerCardBalance(customerId: string): Promise<any> {
+    return requestClient.get(`/member/customer-card/balance/${customerId}`);
+  },
+
   // 保存挂单
   savePendingOrder(data: Partial<CashierPendingOrderRow>): Promise<any> {
     return requestClient.post(`${baseUrl}/pending`, data);

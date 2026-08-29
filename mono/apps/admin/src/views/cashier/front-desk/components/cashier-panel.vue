@@ -27,6 +27,8 @@ import RechargePanel from './panels/recharge-panel.vue';
 import RefundCardPanel from './panels/refund-card-panel.vue';
 import TransferCardPanel from './panels/transfer-card-panel.vue';
 import QuickCreateCustomerDialog from './quick-create-customer-dialog.vue';
+import CardBalanceDialog from './card-balance-dialog.vue';
+import ConsumptionRecordDialog from './consumption-record-dialog.vue';
 
 const props = defineProps<{
   customerId?: string;
@@ -89,16 +91,6 @@ const memberLevelName = computed(() => {
   const levels = detail.value?.memberLevels ?? [];
   if (levels.length === 0) return '-';
   return levels[0]?.level?.level_name ?? '-';
-});
-
-const cardBalance = computed(() => {
-  const cards = detail.value?.cards ?? detail.value?.customerCards ?? [];
-  if (cards.length === 0) return '0.00';
-  const total = cards.reduce(
-    (sum: number, c: any) => sum + Number(c.balance ?? c.remain_amount ?? 0),
-    0,
-  );
-  return total.toFixed(2);
 });
 
 const loadDetail = async () => {
@@ -174,10 +166,12 @@ watch(currentDepartmentId, () => {
 
 // 消费记录 / 卡余弹窗（框架阶段用 ElMessage 占位）
 const openConsumptionRecord = () => {
-  ElMessage.info('消费记录功能开发中');
+  consumptionRecordVisible.value = true;
 };
+const consumptionRecordVisible = ref(false);
+const cardBalanceVisible = ref(false);
 const openCardBalance = () => {
-  ElMessage.info('卡余功能开发中');
+  cardBalanceVisible.value = true;
 };
 
 // ===== 收银方式 Tab =====
@@ -431,6 +425,21 @@ onMounted(() => {
     <QuickCreateCustomerDialog
       v-model:visible="quickCreateVisible"
       @created="handleQuickCreated"
+    />
+
+    <!-- 顾客卡余弹窗 -->
+    <CardBalanceDialog
+      v-model:visible="cardBalanceVisible"
+      :customer-id="customerId"
+      :customer-name="detail.real_name || ''"
+    />
+
+    <!-- 顾客消费记录弹窗 -->
+    <ConsumptionRecordDialog
+      v-model:visible="consumptionRecordVisible"
+      :customer-id="customerId"
+      :customer-name="detail.real_name || ''"
+      :departments="props.departments"
     />
   </div>
 </template>

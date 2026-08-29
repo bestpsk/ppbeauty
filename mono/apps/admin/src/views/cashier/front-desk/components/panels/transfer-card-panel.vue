@@ -29,6 +29,7 @@ import {
 
 import {
   AlertTriangle,
+  ArrowRightLeft,
   Check,
   Coins,
   CreditCard,
@@ -167,22 +168,28 @@ const selectedOldCards = ref<any[]>([]);
 const selectedNewCard = ref<any | null>(null);
 
 // ===== 对话框 =====
-const oldCardSelectorVisible = ref(false);   // 旧卡选择弹窗（多选）
-const cardDialogVisible = ref(false);        // 新卡选择弹窗（单选）
+const cardUpgradeSelectorVisible = ref(false);  // 转卡选择合并弹窗（左旧卡多选/右新卡单选）
 const employeeDialogVisible = ref(false);
 const allocationDialogVisible = ref(false);
 const personCountDialogVisible = ref(false);
 
-// ===== 旧卡选择弹窗 =====
+// ===== 转卡选择弹窗 =====
 const tempSelectedOldCardIds = ref<string[]>([]);
+const tempSelectedNewCard = ref<any | null>(null);  // 新卡临时对象（固定卡或自由卡）
+const calcLoading = ref(false);                     // 折算确认 loading
 
-const openOldCardSelector = () => {
+const openCardUpgradeSelector = () => {
   if (!props.customerId) {
     ElMessage.warning('请先选择顾客');
     return;
   }
   tempSelectedOldCardIds.value = selectedOldCards.value.map((c: any) => c.id);
-  oldCardSelectorVisible.value = true;
+  tempSelectedNewCard.value = selectedNewCard.value
+    ? { ...selectedNewCard.value }
+    : null;
+  cardSearchKeyword.value = '';
+  cardTypeFilter.value = 'all';
+  cardUpgradeSelectorVisible.value = true;
 };
 
 const toggleOldCardSelection = (cardId: any) => {
@@ -193,29 +200,265 @@ const toggleOldCardSelection = (cardId: any) => {
   else tempSelectedOldCardIds.value.push(cardId);
 };
 
-// 确认旧卡选择 → 调用 calc API 批量折算
-const confirmOldCardSelection = async () => {
-  const ids = tempSelectedOldCardIds.value;
-  if (ids.length === 0) {
-    ElMessage.warning('请至少选择一张旧卡');
-    return;
-  }
-  try {
-    const res = await CashierOrderService.cardUpgradeCalc(ids);
-    const data = res?.data ?? res;
-    // data.cards: [{card_id, card_no, card_type, card_name, remaining_value, details}]
-    selectedOldCards.value = (data.cards || []).map((c: any) => ({
-      ...c,
-      id: c.card_id,                              // 统一 id 字段
-      remaining_value: Number(c.remaining_value || 0),
-      _original: Number(c.remaining_value || 0),   // 原始折算价，用于判断是否手动调整
-    }));
-    oldCardSelectorVisible.value = false;
-    ElMessage.success(
-      `已选 ${ids.length} 张旧卡，折算合计 ¥${Number(data.total_conversion || 0).toFixed(2)}`,
+// ===== 卡片展示通用工具方法 =====
+
+// 获取旧卡/新卡的显示卡名（旧卡本身无 card_name，优先取 def_name）
+const getCardDisplayName = (card: any) => {
+  return (
+    card?.def_name ||
+    card?.definition?.card_name ||
+    card?.card_name ||
+    '未命名卡'
+  );
+};
+
+// 判断旧卡是否已在主面板 selectedOldCards 中（避免弹窗内重复选择）
+const isOldCardAlreadySelected = (cardId: any) => {
+  return selectedOldCards.value.some((c: any) => c.id === cardId);
+};
+
+// 构建卡片包含项目单行摘要（旧卡/新卡结构兼容）
+const buildItemsSummary = (card: any): string => {
+  if (!card) return '-';
+  const type = Number(card.card_type);
+  const items: string[] = [];
+
+  if (type === 1) {
+    // 充值卡：折扣 + 起充
+    const discount = Number(
+      card.discount_rate || card.definition?.discount_rate || 1,
     );
+    if (discount > 0 && discount < 1) {
+      items.push(`${(discount * 10).toFixed(discount < 0.1 ? 2 : 1)}折`);
+    }
+    const minRecharge = Number(
+      card.min_recharge_limit || card.definition?.min_recharge_limit || 0,
+    );
+    if (minRecharge > 0) {
+      items.push(`起充¥${minRecharge.toFixed(0)}`);
+    }
+    return items.length ? items.join(' · ') : '储值消费';
+  }
+
+  // 服务项目
+  const serviceItems =
+    card.serviceItems || card.items?.filter((i: any) => i.item_type === 1) || [];
+  serviceItems.forEach((it: any) => {
+    const name =
+      it.service?.name || it.service_name || getServiceName(it.service_id);
+    const times = it.times ?? it.remaining_times ?? it.total_times ?? 0;
+    if (name) items.push(`${name}×${times}`);
+  });
+
+  // 产品项目
+  const productItems =
+    card.productItems || card.items?.filter((i: any) => i.item_type === 2) || [];
+  productItems.forEach((it: any) => {
+    const name =
+      it.product?.name || it.product_name || getProductName(it.product_id);
+    const qty = it.qty ?? it.remaining_qty ?? it.total_qty ?? 0;
+    if (name) items.push(`${name}×${qty}`);
+  });
+
+  // 储值项（套餐卡内可能包含）
+  const balanceItems =
+    card.items?.filter((i: any) => i.item_type === 3) || [];
+  balanceItems.forEach((it: any) => {
+    const amount = Number(it.balance_amount || 0);
+    if (amount > 0) items.push(`储值¥${amount.toFixed(0)}`);
+  });
+
+  // 部门权限（时效卡）
+  const deptItems =
+    card.deptAccessList ||
+    card.items?.filter((i: any) => i.item_type === 4) ||
+    [];
+  deptItems.forEach((it: any) => {
+    const name =
+      it.department?.name || it.dept_name || getDeptName(it.dept_id);
+    const limit = it.limit_times ?? 0;
+    if (name) items.push(`${name}${limit > 0 ? `(限${limit}次)` : '(不限)'}`);
+  });
+
+  if (items.length === 0) return '-';
+  const text = items.join('、');
+  return text.length > 22 ? `${text.slice(0, 22)}...` : text;
+};
+
+// 构建卡片完整详情（用于 tooltip 悬停展示）
+const buildItemsDetail = (card: any): string[] => {
+  if (!card) return [];
+  const type = Number(card.card_type);
+  const lines: string[] = [];
+
+  if (type === 1) {
+    const discount = Number(
+      card.discount_rate || card.definition?.discount_rate || 1,
+    );
+    if (discount > 0 && discount < 1) {
+      lines.push(`折扣率：${(discount * 10).toFixed(2)}折`);
+    }
+    const minRecharge = Number(
+      card.min_recharge_limit || card.definition?.min_recharge_limit || 0,
+    );
+    if (minRecharge > 0) {
+      lines.push(`最小充值：¥${minRecharge.toFixed(2)}`);
+    }
+    const bonus = card.bonus_rule || card.definition?.bonus_rule;
+    if (
+      bonus &&
+      (Number(bonus.threshold) > 0 || Number(bonus.bonus_amount) > 0)
+    ) {
+      lines.push(
+        `赠送规则：满¥${Number(bonus.threshold || 0).toFixed(0)}赠¥${Number(bonus.bonus_amount || 0).toFixed(0)}`,
+      );
+    }
+    return lines;
+  }
+
+  if (type === 4) {
+    const ruleType = Number(
+      card.use_rule_type || card.definition?.use_rule_type || 1,
+    );
+    lines.push(`使用规则：${getUseRuleText(ruleType)}`);
+    if (ruleType === 2) {
+      const maxCount = Number(
+        card.max_use_count || card.definition?.max_use_count || 0,
+      );
+      lines.push(`最大使用次数：${maxCount}次`);
+    }
+    if (ruleType === 3) {
+      const interval = Number(
+        card.use_interval || card.definition?.use_interval || 0,
+      );
+      lines.push(`使用间隔：${interval}小时`);
+    }
+    const bindType = Number(
+      card.project_bind_type || card.definition?.project_bind_type || 1,
+    );
+    lines.push(`项目绑定：${getBindTypeText(bindType)}`);
+  }
+
+  const serviceItems =
+    card.serviceItems || card.items?.filter((i: any) => i.item_type === 1) || [];
+  if (serviceItems.length) {
+    lines.push('【服务项目】');
+    serviceItems.forEach((it: any) => {
+      const name =
+        it.service?.name || it.service_name || getServiceName(it.service_id);
+      const times = it.times ?? it.remaining_times ?? it.total_times ?? 0;
+      if (name) lines.push(`  ${name} × ${times}`);
+    });
+  }
+
+  const productItems =
+    card.productItems || card.items?.filter((i: any) => i.item_type === 2) || [];
+  if (productItems.length) {
+    lines.push('【产品项目】');
+    productItems.forEach((it: any) => {
+      const name =
+        it.product?.name || it.product_name || getProductName(it.product_id);
+      const qty = it.qty ?? it.remaining_qty ?? it.total_qty ?? 0;
+      if (name) lines.push(`  ${name} × ${qty}`);
+    });
+  }
+
+  const balanceItems =
+    card.items?.filter((i: any) => i.item_type === 3) || [];
+  if (balanceItems.length) {
+    lines.push('【内含储值】');
+    balanceItems.forEach((it: any) => {
+      lines.push(`  ¥${Number(it.balance_amount || 0).toFixed(2)}`);
+    });
+  }
+
+  const deptItems =
+    card.deptAccessList ||
+    card.items?.filter((i: any) => i.item_type === 4) ||
+    [];
+  if (deptItems.length) {
+    lines.push('【部门权限】');
+    deptItems.forEach((it: any) => {
+      const name =
+        it.department?.name || it.dept_name || getDeptName(it.dept_id);
+      const limit = it.limit_times ?? 0;
+      if (name) {
+        lines.push(`  ${name} ${limit > 0 ? `(限${limit}次)` : '(不限)'}`);
+      }
+    });
+  }
+
+  return lines;
+};
+
+// 旧卡有效期文本
+const getOldCardValidityText = (card: any): string => {
+  const expireTime = Number(card.expire_time || 0);
+  if (!expireTime || expireTime <= 0) return '长期有效';
+  const now = Math.floor(Date.now() / 1000);
+  const diffDays = Math.ceil((expireTime - now) / 86400);
+  if (diffDays <= 0) return '已过期';
+  return `剩 ${diffDays} 天`;
+};
+
+// 清除弹窗内新卡临时选择
+const clearTempNewCard = () => {
+  tempSelectedNewCard.value = null;
+};
+
+// 确认转卡选择：旧卡调 calc API 折算 + 新卡落地，关闭弹窗后联动业绩
+const confirmCardUpgradeSelection = async () => {
+  const ids = tempSelectedOldCardIds.value;
+  calcLoading.value = true;
+  try {
+    // 1. 旧卡：有选择则折算，无选择则清空（允许只选新卡）
+    if (ids.length > 0) {
+      const res = await CashierOrderService.cardUpgradeCalc(ids);
+      const data = res?.data ?? res;
+      // data.cards: [{card_id, card_no, card_type, card_name, remaining_value, details}]
+      selectedOldCards.value = (data.cards || []).map((c: any) => ({
+        ...c,
+        id: c.card_id,                              // 统一 id 字段
+        remaining_value: Number(c.remaining_value || 0),
+        _original: Number(c.remaining_value || 0),   // 原始折算价，用于判断是否手动调整
+      }));
+    } else {
+      selectedOldCards.value = [];
+    }
+
+    // 2. 新卡：落地临时选择（允许只选旧卡）
+    selectedNewCard.value = tempSelectedNewCard.value;
+    if (!selectedNewCard.value) {
+      // 新卡被清空时同步清空业绩
+      servicePersonPerformance.value = [];
+      managerPerformance.value = [];
+      departmentPerformance.value = [];
+      itemPerformances.value = [];
+      personCounts.value = [];
+    }
+
+    // 3. 关闭弹窗
+    cardUpgradeSelectorVisible.value = false;
+
+    // 4. 提示 + 业绩联动
+    const oldCnt = selectedOldCards.value.length;
+    const hasNew = !!selectedNewCard.value;
+    if (oldCnt > 0) {
+      ElMessage.success(`已选 ${oldCnt} 张旧卡${hasNew ? '，新卡已确认' : ''}`);
+    } else if (hasNew) {
+      ElMessage.success('新卡已确认');
+    }
+    if (
+      selectedNewCard.value &&
+      ((selectedNewCard.value.employee_ids || []).length > 0 ||
+        (selectedNewCard.value.manager_ids || []).length > 0)
+    ) {
+      autoCalculatePerformance();
+    }
   } catch (e: any) {
     ElMessage.error(e?.message || '折算失败');
+  } finally {
+    calcLoading.value = false;
   }
 };
 
@@ -234,7 +477,7 @@ const isOldCardAdjusted = (card: any) => {
   return Number(card.remaining_value || 0) !== Number(card._original || 0);
 };
 
-// ===== 新卡选择对话框 =====
+// ===== 新卡选择（合并弹窗右列） =====
 const cardSearchKeyword = ref('');
 const cardTypeFilter = ref<number | 'all'>('all');
 
@@ -254,41 +497,19 @@ const filteredCardOptions = computed(() => {
   return list;
 });
 
-const tempSelectedCardIds = ref<string[]>([]);
-
-const openCardSelector = () => {
-  // 新卡仅1张：打开弹窗时初始化临时选择为当前已选新卡的 def_id（如有）
-  tempSelectedCardIds.value = selectedNewCard.value && !selectedNewCard.value.is_free_card
-    ? [selectedNewCard.value.def_id]
-    : [];
-  cardSearchKeyword.value = '';
-  cardTypeFilter.value = 'all';
-  cardDialogVisible.value = true;
-};
-
+// 单选模式：点击固定卡种设置临时新卡，再次点击同一卡取消选择
 const toggleCardSelection = (cardId: any) => {
-  // 单选模式：选中即替换
-  const idx = tempSelectedCardIds.value.indexOf(cardId);
-  if (idx > -1) {
-    tempSelectedCardIds.value = [];
-  } else {
-    tempSelectedCardIds.value = [cardId];
-  }
-};
-
-const confirmCardSelection = () => {
-  if (tempSelectedCardIds.value.length === 0) {
-    ElMessage.warning('请选择一张卡种');
+  const def = cardOptions.value.find((c: any) => c.id === cardId);
+  if (!def) return;
+  if (
+    tempSelectedNewCard.value &&
+    !tempSelectedNewCard.value.is_free_card &&
+    tempSelectedNewCard.value.def_id === cardId
+  ) {
+    tempSelectedNewCard.value = null;
     return;
   }
-  const def = cardOptions.value.find((c: any) => c.id === tempSelectedCardIds.value[0]);
-  if (!def) {
-    ElMessage.warning('卡种不存在');
-    return;
-  }
-  // 覆盖旧选择（转卡升级仅1张新卡）
-  selectedNewCard.value = initCardData(def);
-  cardDialogVisible.value = false;
+  tempSelectedNewCard.value = initCardData(def);
 };
 
 const initCardData = (def: any) => {
@@ -538,16 +759,10 @@ const confirmFreeCard = () => {
     // 沉淀选项
     save_as_definition: !!f.save_as_definition,
   };
-  // 转卡升级仅1张新卡：覆盖旧选择
-  selectedNewCard.value = newCard;
-  // 清空原业绩分成（员工已重置）
-  servicePersonPerformance.value = [];
-  managerPerformance.value = [];
-  departmentPerformance.value = [];
-  itemPerformances.value = [];
-  personCounts.value = [];
+  // 转卡升级仅1张新卡：写入合并弹窗临时新卡（待确认后落地 selectedNewCard）
+  tempSelectedNewCard.value = newCard;
   freeCardDialogVisible.value = false;
-  ElMessage.success('自由组卡已设为新卡');
+  ElMessage.success('自由组卡已设为新卡，请在转卡选择弹窗中确认');
 };
 
 // ===== 员工选择对话框 =====
@@ -1717,233 +1932,232 @@ watch(hasExcessAmount, (has) => {
     <ElRow :gutter="12" class="main-row">
       <!-- 左侧:旧卡折算 + 新卡选择 + 业绩 -->
       <ElCol :span="17" class="left-column">
-        <!-- 旧卡折算 -->
+        <!-- 转卡折算（旧卡 + 新卡 统一区块） -->
         <ElCard class="selection-card">
           <template #header>
             <div class="card-header">
               <span class="card-title">
-                <Coins style="width: 16px; height: 16px" />
-                旧卡折算
+                <ArrowRightLeft style="width: 16px; height: 16px" />
+                转卡折算
                 <ElTag v-if="selectedOldCards.length > 0" type="warning" size="small" effect="light">
-                  {{ selectedOldCards.length }} 张
+                  旧卡 {{ selectedOldCards.length }} 张
+                </ElTag>
+                <ElTag v-if="selectedNewCard" type="primary" size="small" effect="light">
+                  新卡已选
                 </ElTag>
               </span>
               <div class="header-actions">
-                <ElButton type="primary" size="small" @click="openOldCardSelector">
+                <ElButton type="primary" size="small" @click="openCardUpgradeSelector">
                   <Plus style="width: 14px; height: 14px; margin-right: 4px" />
-                  选择旧卡
+                  选择旧卡/新卡
                 </ElButton>
               </div>
             </div>
           </template>
 
           <ElEmpty
-            v-if="selectedOldCards.length === 0"
-            description="请选择要折算的旧卡"
+            v-if="selectedOldCards.length === 0 && !selectedNewCard"
+            description="请选择要折算的旧卡和新卡"
             :image-size="60"
           />
 
-          <div v-else class="selected-cards-list">
-            <div
-              v-for="(card, index) in selectedOldCards"
-              :key="card.id"
-              class="selected-card-item old-card-item"
-            >
-              <!-- 旧卡头部：图标 + 名称 + 类型标签 + 卡号 + 删除按钮 -->
-              <div class="selected-card-header">
-                <div class="selected-card-title">
-                  <div class="card-type-icon" :style="{ backgroundColor: getCardTypeColor(card.card_type) + '20', color: getCardTypeColor(card.card_type) }">
-                    <component :is="getCardTypeIcon(card.card_type)" style="width: 18px; height: 18px" />
-                  </div>
-                  <span class="card-name-text">{{ card.card_name || '未命名卡' }}</span>
-                  <ElTag :type="getCardTypeTag(card.card_type)" size="small" effect="light">
-                    {{ getCardTypeLabel(card.card_type) }}
-                  </ElTag>
-                  <span class="card-no-text">卡号：{{ card.card_no || card.id }}</span>
-                </div>
-                <ElButton type="danger" size="small" link @click="removeOldCard(index)">
-                  <Trash2 style="width: 16px; height: 16px" />
-                </ElButton>
-              </div>
+          <div v-else>
+            <ElRow :gutter="12">
+              <!-- 左：旧卡列表 -->
+              <ElCol :span="14">
+                <div v-if="selectedOldCards.length === 0" class="empty-sub">未选择旧卡</div>
+                <div v-else class="selected-cards-list">
+                  <div
+                    v-for="(card, index) in selectedOldCards"
+                    :key="card.id"
+                    class="selected-card-item old-card-item"
+                  >
+                    <!-- 旧卡头部：图标 + 名称 + 类型标签 + 卡号 + 删除按钮 -->
+                    <div class="selected-card-header">
+                      <div class="selected-card-title">
+                        <div class="card-type-icon" :style="{ backgroundColor: getCardTypeColor(card.card_type) + '20', color: getCardTypeColor(card.card_type) }">
+                          <component :is="getCardTypeIcon(card.card_type)" style="width: 18px; height: 18px" />
+                        </div>
+                        <span class="card-name-text">{{ card.card_name || '未命名卡' }}</span>
+                        <ElTag :type="getCardTypeTag(card.card_type)" size="small" effect="light">
+                          {{ getCardTypeLabel(card.card_type) }}
+                        </ElTag>
+                        <span class="card-no-text">卡号：{{ card.card_no || card.id }}</span>
+                      </div>
+                      <ElButton type="danger" size="small" link @click="removeOldCard(index)">
+                        <Trash2 style="width: 16px; height: 16px" />
+                      </ElButton>
+                    </div>
 
-              <!-- 旧卡底部：折算价 -->
-              <div class="selected-card-footer">
-                <div class="footer-fields">
-                  <div class="field-item">
-                    <span class="field-label">原始折算</span>
-                    <span class="field-value muted">¥{{ Number(card._original || 0).toFixed(2) }}</span>
-                  </div>
-                  <div class="field-item">
-                    <span class="field-label">折算价</span>
-                    <ElInputNumber
-                      v-model="card.remaining_value"
-                      :min="0"
-                      :precision="2"
-                      :step="1"
-                      :controls="false"
-                      size="small"
-                      class="field-input"
-                      @change="onRemainingValueChange(card)"
-                      @focus="selectAllOnFocus"
-                    />
-                    <ElTag v-if="isOldCardAdjusted(card)" type="warning" size="small" effect="dark" style="margin-left: 4px">
-                      已调整
-                    </ElTag>
-                  </div>
-                  <div class="field-item">
-                    <span class="field-label">折算合计</span>
-                    <span class="field-value amount-warning">¥{{ totalConversion.toFixed(2) }}</span>
+                    <!-- 旧卡底部：折算价 -->
+                    <div class="selected-card-footer">
+                      <div class="footer-fields">
+                        <div class="field-item">
+                          <span class="field-label">原始折算</span>
+                          <span class="field-value muted">¥{{ Number(card._original || 0).toFixed(2) }}</span>
+                        </div>
+                        <div class="field-item">
+                          <span class="field-label">折算价</span>
+                          <ElInputNumber
+                            v-model="card.remaining_value"
+                            :min="0"
+                            :precision="2"
+                            :step="1"
+                            :controls="false"
+                            size="small"
+                            class="field-input"
+                            @change="onRemainingValueChange(card)"
+                            @focus="selectAllOnFocus"
+                          />
+                          <ElTag v-if="isOldCardAdjusted(card)" type="warning" size="small" effect="dark" style="margin-left: 4px">
+                            已调整
+                          </ElTag>
+                        </div>
+                      </div>
+                    </div>
                   </div>
                 </div>
-              </div>
-            </div>
-          </div>
-        </ElCard>
+              </ElCol>
 
-        <!-- 新卡选择 -->
-        <ElCard class="selection-card">
-          <template #header>
-            <div class="card-header">
-              <span class="card-title">
-                <Sparkles style="width: 16px; height: 16px" />
-                新卡选择
+              <!-- 右：新卡展示 -->
+              <ElCol :span="10">
+                <div v-if="!selectedNewCard" class="empty-sub">未选择新卡</div>
+                <div v-else class="selected-cards-list">
+                  <div
+                    class="selected-card-item"
+                    :class="{ 'is-free': selectedNewCard.is_free_card }"
+                  >
+                    <!-- 卡片头部：图标 + 名称 + 类型标签 + 删除按钮 -->
+                    <div class="selected-card-header">
+                      <div class="selected-card-title">
+                        <div class="card-type-icon" :style="{ backgroundColor: getCardTypeColor(selectedNewCard.card_type) + '20', color: getCardTypeColor(selectedNewCard.card_type) }">
+                          <component :is="getCardTypeIcon(selectedNewCard.card_type)" style="width: 18px; height: 18px" />
+                        </div>
+                        <span class="card-name-text">{{ selectedNewCard.card_name }}</span>
+                        <ElTag :type="getCardTypeTag(selectedNewCard.card_type)" size="small" effect="light">
+                          {{ getCardTypeLabel(selectedNewCard.card_type) }}
+                        </ElTag>
+                        <ElTag v-if="selectedNewCard.is_free_card" type="danger" size="small" effect="dark">
+                          <Sparkles style="width: 10px; height: 10px; margin-right: 2px" />
+                          自由组卡
+                        </ElTag>
+                      </div>
+                      <ElButton type="danger" size="small" link @click="removeNewCard">
+                        <Trash2 style="width: 16px; height: 16px" />
+                      </ElButton>
+                    </div>
+
+                    <!-- 卡片内容：包含项摘要 -->
+                    <div v-if="selectedNewCard.items && selectedNewCard.items.length > 0" class="selected-card-items">
+                      <template v-if="selectedNewCard.card_type === 1">
+                        <span class="item-summary-tag" v-if="selectedNewCard.bonus_rule">
+                          <Gift style="width: 11px; height: 11px" /> 赠送规则已配置
+                        </span>
+                        <span v-else class="item-summary-tag muted">无赠送规则</span>
+                      </template>
+                      <template v-else-if="selectedNewCard.card_type === 2">
+                        <span class="item-summary-tag" v-for="(it, i) in selectedNewCard.items.filter((x: any) => x.item_type === 1)" :key="i">
+                          {{ it.service?.name || getServiceName(it.service_id) }} ×{{ it.times }}
+                        </span>
+                      </template>
+                      <template v-else-if="selectedNewCard.card_type === 3">
+                        <span class="item-summary-tag" v-for="(it, i) in selectedNewCard.items.filter((x: any) => x.item_type === 1)" :key="`s${i}`">
+                          {{ it.service?.name || getServiceName(it.service_id) }} ×{{ it.times }}
+                        </span>
+                        <span class="item-summary-tag" v-for="(it, i) in selectedNewCard.items.filter((x: any) => x.item_type === 2)" :key="`p${i}`">
+                          {{ it.product?.name || getProductName(it.product_id) }} ×{{ it.qty }}
+                        </span>
+                        <span class="item-summary-tag" v-for="(it, i) in selectedNewCard.items.filter((x: any) => x.item_type === 3)" :key="`b${i}`">
+                          储值 ¥{{ Number(it.balance_amount || 0).toFixed(0) }}
+                        </span>
+                      </template>
+                      <template v-else-if="selectedNewCard.card_type === 4">
+                        <span class="item-summary-tag" v-for="(it, i) in selectedNewCard.items.filter((x: any) => x.item_type === 4)" :key="i">
+                          {{ getDeptName(it.dept_id) }} {{ it.limit_times > 0 ? `(限${it.limit_times}次)` : '(不限)' }}
+                        </span>
+                      </template>
+                    </div>
+
+                    <!-- 卡片底部：金额 + 员工选择 -->
+                    <div class="selected-card-footer">
+                      <div class="footer-fields">
+                        <div class="field-item">
+                          <span class="field-label">原价</span>
+                          <span class="field-value muted">¥{{ Number(selectedNewCard.original_price || 0).toFixed(2) }}</span>
+                        </div>
+                        <div class="field-item">
+                          <span class="field-label">售价</span>
+                          <ElInputNumber
+                            v-model="selectedNewCard.sale_price"
+                            :min="0"
+                            :precision="2"
+                            :step="1"
+                            :controls="false"
+                            size="small"
+                            class="field-input"
+                            :disabled="!selectedNewCard.is_modifiable"
+                            @focus="selectAllOnFocus"
+                          />
+                        </div>
+                        <div class="field-item" v-if="selectedNewCard.card_type === 1">
+                          <span class="field-label">赠送</span>
+                          <ElInputNumber
+                            v-model="selectedNewCard.gift_amount"
+                            :min="0"
+                            :precision="2"
+                            :step="1"
+                            :controls="false"
+                            size="small"
+                            class="field-input"
+                            :disabled="selectedNewCard.is_gift_forbidden"
+                            @focus="selectAllOnFocus"
+                          />
+                        </div>
+                        <div class="field-item">
+                          <span class="field-label">有效期</span>
+                          <span class="field-value">{{ selectedNewCard.valid_days }}天</span>
+                        </div>
+                      </div>
+                      <div class="footer-actions">
+                        <ElButton
+                          size="small"
+                          link
+                          :type="(selectedNewCard.employee_ids || []).length > 0 ? 'primary' : 'info'"
+                          @click="openEmployeeSelector('servicePerson')"
+                        >
+                          <UserRound style="width: 13px; height: 13px; margin-right: 3px" />
+                          {{ getEmployeeNames(selectedNewCard.employee_ids, '选择服务人') }}
+                        </ElButton>
+                        <ElButton
+                          size="small"
+                          link
+                          :type="(selectedNewCard.manager_ids || []).length > 0 ? 'primary' : 'info'"
+                          @click="openEmployeeSelector('manager')"
+                        >
+                          <UserRound style="width: 13px; height: 13px; margin-right: 3px" />
+                          {{ getEmployeeNames(selectedNewCard.manager_ids, '选择管理人') }}
+                        </ElButton>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </ElCol>
+            </ElRow>
+
+            <!-- 汇总行 -->
+            <div class="conversion-summary">
+              <span class="summary-item">
+                <span class="summary-label">旧卡折算合计</span>
+                <b class="amount-warning">¥{{ totalConversion.toFixed(2) }}</b>
               </span>
-              <div class="header-actions">
-                <ElButton size="small" @click="openFreeCardDialog">
-                  <Sparkles style="width: 14px; height: 14px; margin-right: 4px" />
-                  自由组卡
-                </ElButton>
-                <ElButton type="primary" size="small" @click="openCardSelector">
-                  <Plus style="width: 14px; height: 14px; margin-right: 4px" />
-                  选择卡种
-                </ElButton>
-              </div>
-            </div>
-          </template>
-
-          <ElEmpty
-            v-if="!selectedNewCard"
-            description="请选择要购买的新卡（仅1张）"
-            :image-size="60"
-          />
-
-          <div v-else class="selected-cards-list">
-            <div
-              class="selected-card-item"
-              :class="{ 'is-free': selectedNewCard.is_free_card }"
-            >
-              <!-- 卡片头部：图标 + 名称 + 类型标签 + 删除按钮 -->
-              <div class="selected-card-header">
-                <div class="selected-card-title">
-                  <div class="card-type-icon" :style="{ backgroundColor: getCardTypeColor(selectedNewCard.card_type) + '20', color: getCardTypeColor(selectedNewCard.card_type) }">
-                    <component :is="getCardTypeIcon(selectedNewCard.card_type)" style="width: 18px; height: 18px" />
-                  </div>
-                  <span class="card-name-text">{{ selectedNewCard.card_name }}</span>
-                  <ElTag :type="getCardTypeTag(selectedNewCard.card_type)" size="small" effect="light">
-                    {{ getCardTypeLabel(selectedNewCard.card_type) }}
-                  </ElTag>
-                  <ElTag v-if="selectedNewCard.is_free_card" type="danger" size="small" effect="dark">
-                    <Sparkles style="width: 10px; height: 10px; margin-right: 2px" />
-                    自由组卡
-                  </ElTag>
-                </div>
-                <ElButton type="danger" size="small" link @click="removeNewCard">
-                  <Trash2 style="width: 16px; height: 16px" />
-                </ElButton>
-              </div>
-
-              <!-- 卡片内容：包含项摘要 -->
-              <div v-if="selectedNewCard.items && selectedNewCard.items.length > 0" class="selected-card-items">
-                <template v-if="selectedNewCard.card_type === 1">
-                  <span class="item-summary-tag" v-if="selectedNewCard.bonus_rule">
-                    <Gift style="width: 11px; height: 11px" /> 赠送规则已配置
-                  </span>
-                  <span v-else class="item-summary-tag muted">无赠送规则</span>
-                </template>
-                <template v-else-if="selectedNewCard.card_type === 2">
-                  <span class="item-summary-tag" v-for="(it, i) in selectedNewCard.items.filter((x: any) => x.item_type === 1)" :key="i">
-                    {{ it.service?.name || getServiceName(it.service_id) }} ×{{ it.times }}
-                  </span>
-                </template>
-                <template v-else-if="selectedNewCard.card_type === 3">
-                  <span class="item-summary-tag" v-for="(it, i) in selectedNewCard.items.filter((x: any) => x.item_type === 1)" :key="`s${i}`">
-                    {{ it.service?.name || getServiceName(it.service_id) }} ×{{ it.times }}
-                  </span>
-                  <span class="item-summary-tag" v-for="(it, i) in selectedNewCard.items.filter((x: any) => x.item_type === 2)" :key="`p${i}`">
-                    {{ it.product?.name || getProductName(it.product_id) }} ×{{ it.qty }}
-                  </span>
-                  <span class="item-summary-tag" v-for="(it, i) in selectedNewCard.items.filter((x: any) => x.item_type === 3)" :key="`b${i}`">
-                    储值 ¥{{ Number(it.balance_amount || 0).toFixed(0) }}
-                  </span>
-                </template>
-                <template v-else-if="selectedNewCard.card_type === 4">
-                  <span class="item-summary-tag" v-for="(it, i) in selectedNewCard.items.filter((x: any) => x.item_type === 4)" :key="i">
-                    {{ getDeptName(it.dept_id) }} {{ it.limit_times > 0 ? `(限${it.limit_times}次)` : '(不限)' }}
-                  </span>
-                </template>
-              </div>
-
-              <!-- 卡片底部：金额 + 员工选择 -->
-              <div class="selected-card-footer">
-                <div class="footer-fields">
-                  <div class="field-item">
-                    <span class="field-label">原价</span>
-                    <span class="field-value muted">¥{{ Number(selectedNewCard.original_price || 0).toFixed(2) }}</span>
-                  </div>
-                  <div class="field-item">
-                    <span class="field-label">售价</span>
-                    <ElInputNumber
-                      v-model="selectedNewCard.sale_price"
-                      :min="0"
-                      :precision="2"
-                      :step="1"
-                      :controls="false"
-                      size="small"
-                      class="field-input"
-                      :disabled="!selectedNewCard.is_modifiable"
-                      @focus="selectAllOnFocus"
-                    />
-                  </div>
-                  <div class="field-item" v-if="selectedNewCard.card_type === 1">
-                    <span class="field-label">赠送</span>
-                    <ElInputNumber
-                      v-model="selectedNewCard.gift_amount"
-                      :min="0"
-                      :precision="2"
-                      :step="1"
-                      :controls="false"
-                      size="small"
-                      class="field-input"
-                      :disabled="selectedNewCard.is_gift_forbidden"
-                      @focus="selectAllOnFocus"
-                    />
-                  </div>
-                  <div class="field-item">
-                    <span class="field-label">有效期</span>
-                    <span class="field-value">{{ selectedNewCard.valid_days }}天</span>
-                  </div>
-                </div>
-                <div class="footer-actions">
-                  <ElButton
-                    size="small"
-                    link
-                    :type="(selectedNewCard.employee_ids || []).length > 0 ? 'primary' : 'info'"
-                    @click="openEmployeeSelector('servicePerson')"
-                  >
-                    <UserRound style="width: 13px; height: 13px; margin-right: 3px" />
-                    {{ getEmployeeNames(selectedNewCard.employee_ids, '选择服务人') }}
-                  </ElButton>
-                  <ElButton
-                    size="small"
-                    link
-                    :type="(selectedNewCard.manager_ids || []).length > 0 ? 'primary' : 'info'"
-                    @click="openEmployeeSelector('manager')"
-                  >
-                    <UserRound style="width: 13px; height: 13px; margin-right: 3px" />
-                    {{ getEmployeeNames(selectedNewCard.manager_ids, '选择管理人') }}
-                  </ElButton>
-                </div>
-              </div>
+              <span class="summary-item">
+                <span class="summary-label">新卡售价</span>
+                <b class="summary-value-primary">¥{{ newCardPrice.toFixed(2) }}</b>
+              </span>
+              <span class="summary-item">
+                <span class="summary-label">应收补差</span>
+                <b class="summary-value-highlight">¥{{ receivableAmount.toFixed(2) }}</b>
+              </span>
             </div>
           </div>
         </ElCard>
@@ -2216,169 +2430,238 @@ watch(hasExcessAmount, (has) => {
       </ElCol>
     </ElRow>
 
-    <!-- 旧卡选择对话框 -->
+    <!-- 转卡选择对话框（左旧卡多选 / 右新卡单选 + 自由组卡） -->
     <ElDialog
-      v-model="oldCardSelectorVisible"
-      title="选择旧卡（多选）"
-      width="900px"
+      v-model="cardUpgradeSelectorVisible"
+      title="转卡选择"
+      width="1100px"
       :close-on-click-modal="false"
     >
-      <div class="card-selector-toolbar">
-        <span class="toolbar-tip">共 {{ customerOldCards.length }} 张可转旧卡，已选 {{ tempSelectedOldCardIds.length }} 张</span>
-      </div>
-      <ElEmpty v-if="customerOldCards.length === 0" description="该顾客暂无可转旧卡" :image-size="60" />
-      <ElTable
-        v-else
-        :data="customerOldCards"
-        size="small"
-        max-height="500"
-        border
-        @row-click="toggleOldCardSelection"
-        :row-class-name="({ row }: any) => tempSelectedOldCardIds.includes(row.id) ? 'is-selected-row' : ''"
-      >
-        <ElTableColumn width="50" align="center">
-          <template #default="{ row }">
-            <ElCheckbox
-              :model-value="tempSelectedOldCardIds.includes(row.id)"
-              :disabled="!!selectedOldCards.find((c: any) => c.id === row.id)"
-              @change="toggleOldCardSelection(row.id)"
-              @click.stop
-            />
-          </template>
-        </ElTableColumn>
-        <ElTableColumn label="卡名" min-width="140" prop="card_name" />
-        <ElTableColumn label="卡号" min-width="140" prop="card_no" />
-        <ElTableColumn label="类型" width="90">
-          <template #default="{ row }">
-            <ElTag :type="getCardTypeTag(row.card_type)" size="small">
-              {{ getCardTypeLabel(row.card_type) }}
-            </ElTag>
-          </template>
-        </ElTableColumn>
-        <ElTableColumn label="余额" width="120" align="right">
-          <template #default="{ row }">
-            <span class="amount-value primary">¥{{ Number(row.balance || row.remaining_value || 0).toFixed(2) }}</span>
-          </template>
-        </ElTableColumn>
-      </ElTable>
-      <template #footer>
-        <ElButton @click="oldCardSelectorVisible = false">取消</ElButton>
-        <ElButton type="primary" @click="confirmOldCardSelection">
-          确认选择并折算（{{ tempSelectedOldCardIds.length }} 张）
-        </ElButton>
-      </template>
-    </ElDialog>
-
-    <!-- 新卡选择对话框（单选） -->
-    <ElDialog
-      v-model="cardDialogVisible"
-      title="选择新卡种（单选）"
-      width="900px"
-      :close-on-click-modal="false"
-    >
-      <div class="card-selector-toolbar">
-        <ElRadioGroup v-model="cardTypeFilter" size="default" class="type-tabs">
-          <ElRadioButton value="all">全部</ElRadioButton>
-          <ElRadioButton :value="1">充值卡</ElRadioButton>
-          <ElRadioButton :value="2">疗程卡</ElRadioButton>
-          <ElRadioButton :value="3">套餐卡</ElRadioButton>
-          <ElRadioButton :value="4">时效卡</ElRadioButton>
-        </ElRadioGroup>
-        <ElInput
-          v-model="cardSearchKeyword"
-          placeholder="搜索卡名称/编码"
-          size="default"
-          clearable
-          class="search-input"
-        />
-        <span class="toolbar-tip">{{ tempSelectedCardIds.length === 1 ? '已选 1 张' : '未选择' }}</span>
-      </div>
-
-      <ElEmpty v-if="filteredCardOptions.length === 0" description="没有符合条件的卡种" :image-size="60" />
-      <div v-else class="card-selector-grid">
-        <ElTooltip
-          v-for="card in filteredCardOptions"
-          :key="card.id"
-          placement="top"
-          :show-after="300"
-          :disabled="!hasMoreInfo(card)"
-        >
-          <template #content>
-            <div class="card-tooltip-content">
-              <div>卡编码：{{ card.card_code || '-' }}</div>
-              <div v-if="card.card_type === 1">折扣率：{{ Number(card.discount_rate || 1).toFixed(2) }}</div>
-              <div v-if="card.card_type === 1 && Number(card.min_recharge_limit) > 0">最小充值：¥{{ Number(card.min_recharge_limit).toFixed(2) }}</div>
-              <div v-if="card.card_type === 1 && card.bonus_rule">赠送门槛：¥{{ Number(card.bonus_rule.threshold || 0).toFixed(2) }} / 赠送金额：¥{{ Number(card.bonus_rule.bonus_amount || 0).toFixed(2) }}</div>
-              <div v-if="card.card_type === 4">使用规则：{{ getUseRuleText(card.use_rule_type) }}</div>
-              <div v-if="card.card_type === 4 && card.project_bind_type">项目绑定：{{ getBindTypeText(card.project_bind_type) }}</div>
-              <div v-if="card.sale_department_ids?.length">限定销售部门：{{ card.sale_department_ids.map((id:any) => getDeptName(id)).join('、') }}</div>
-              <div v-if="card.consume_department_ids?.length">限定消费部门：{{ card.consume_department_ids.map((id:any) => getDeptName(id)).join('、') }}</div>
-              <div v-if="card.description">说明：{{ card.description }}</div>
-            </div>
-          </template>
-          <div
-            class="card-selector-item"
-            :class="{
-              'is-selected': tempSelectedCardIds.includes(card.id),
-            }"
-            @click="toggleCardSelection(card.id)"
-          >
-            <div class="selector-item-header">
-              <div class="selector-item-icon" :style="{ backgroundColor: getCardTypeColor(card.card_type) + '20', color: getCardTypeColor(card.card_type) }">
-                <component :is="getCardTypeIcon(card.card_type)" style="width: 20px; height: 20px" />
-              </div>
-              <div class="selector-item-info">
-                <div class="selector-item-name">{{ card.card_name }}</div>
-                <ElTag :type="getCardTypeTag(card.card_type)" size="small" effect="light">
-                  {{ getCardTypeLabel(card.card_type) }}
-                </ElTag>
-              </div>
-              <div v-if="tempSelectedCardIds.includes(card.id)" class="selector-check">
-                <Check style="width: 16px; height: 16px" />
-              </div>
-            </div>
-            <div class="selector-item-body">
-              <div class="selector-item-price">
-                <span class="price-label">售价</span>
-                <span class="price-value">¥{{ Number(card.sale_price || 0).toFixed(2) }}</span>
-              </div>
-              <div class="selector-item-meta">
-                <span>有效期 {{ card.valid_days || 0 }} 天</span>
-              </div>
-            </div>
-            <!-- 关键字段快速预览 -->
-            <div class="selector-item-quick-info">
-              <span v-if="Number(card.original_price) > 0 && Number(card.original_price) !== Number(card.sale_price)" class="quick-tag">
-                原价 ¥{{ Number(card.original_price).toFixed(0) }}
-              </span>
-              <span v-if="card.card_type === 1 && Number(card.discount_rate) > 0 && Number(card.discount_rate) < 1" class="quick-tag">
-                折扣 {{ (Number(card.discount_rate) * 10).toFixed(1) }}折
-              </span>
-              <span v-if="card.card_type === 1 && card.bonus_rule && (Number(card.bonus_rule.threshold) > 0 || Number(card.bonus_rule.bonus_amount) > 0)" class="quick-tag">
-                <Gift style="width:10px;height:10px" /> 满{{ Number(card.bonus_rule.threshold || 0).toFixed(0) }}赠{{ Number(card.bonus_rule.bonus_amount || 0).toFixed(0) }}
-              </span>
-            </div>
-            <div v-if="card.items && card.items.length > 0" class="selector-item-tags">
-              <span v-if="card.card_type === 2" class="tag-mini">
-                {{ card.items.filter((i: any) => i.item_type === 1).length }} 个服务
-              </span>
-              <span v-else-if="card.card_type === 3" class="tag-mini">
-                {{ card.items.filter((i: any) => i.item_type === 1).length }} 服务 /
-                {{ card.items.filter((i: any) => i.item_type === 2).length }} 产品
-              </span>
-              <span v-else-if="card.card_type === 4" class="tag-mini">
-                {{ card.items.filter((i: any) => i.item_type === 4).length }} 个部门
-              </span>
-            </div>
-            <div v-if="card.description" class="selector-item-desc">
-              {{ card.description }}
-            </div>
+      <ElRow :gutter="16">
+        <!-- 左：旧卡多选 -->
+        <ElCol :span="12">
+          <div class="selector-col-title">
+            <Coins style="width: 14px; height: 14px" />
+            选择旧卡（多选）
+            <span class="selector-col-tip">共 {{ customerOldCards.length }} 张 / 已选 {{ tempSelectedOldCardIds.length }} 张</span>
           </div>
-        </ElTooltip>
-      </div>
+          <ElEmpty v-if="customerOldCards.length === 0" description="该顾客暂无可转旧卡" :image-size="60" />
+          <div v-else class="card-selector-grid old-card-grid">
+            <ElTooltip
+              v-for="card in customerOldCards"
+              :key="card.id"
+              placement="top"
+              :show-after="300"
+              :disabled="buildItemsDetail(card).length === 0"
+            >
+              <template #content>
+                <div class="card-tooltip-content">
+                  <div v-for="(line, idx) in buildItemsDetail(card)" :key="idx">{{ line }}</div>
+                </div>
+              </template>
+              <div
+                class="card-selector-item"
+                :class="{
+                  'is-selected': tempSelectedOldCardIds.includes(card.id),
+                  'is-disabled': isOldCardAlreadySelected(card.id),
+                }"
+                @click="!isOldCardAlreadySelected(card.id) && toggleOldCardSelection(card.id)"
+              >
+                <div class="selector-item-header">
+                  <div
+                    class="selector-item-icon"
+                    :style="{
+                      backgroundColor: getCardTypeColor(card.card_type) + '20',
+                      color: getCardTypeColor(card.card_type),
+                    }"
+                  >
+                    <component :is="getCardTypeIcon(card.card_type)" style="width: 20px; height: 20px" />
+                  </div>
+                  <div class="selector-item-info">
+                    <div class="selector-item-name">{{ getCardDisplayName(card) }}</div>
+                    <ElTag :type="getCardTypeTag(card.card_type)" size="small" effect="light">
+                      {{ getCardTypeLabel(card.card_type) }}
+                    </ElTag>
+                  </div>
+                  <div v-if="tempSelectedOldCardIds.includes(card.id)" class="selector-check">
+                    <Check style="width: 16px; height: 16px" />
+                  </div>
+                </div>
+                <div class="selector-item-body">
+                  <div class="selector-item-price">
+                    <span class="price-label">余额</span>
+                    <span class="price-value">¥{{ Number(card.balance || card.remaining_value || 0).toFixed(2) }}</span>
+                  </div>
+                  <div class="selector-item-meta">
+                    <span>{{ getOldCardValidityText(card) }}</span>
+                  </div>
+                </div>
+                <div class="selector-item-summary">
+                  <span class="summary-label">包含：</span>
+                  <span class="summary-text" :title="buildItemsDetail(card).join('\n')">
+                    {{ buildItemsSummary(card) }}
+                  </span>
+                </div>
+                <div class="selector-item-tags">
+                  <span class="tag-mini">卡号 {{ card.card_no || card.id }}</span>
+                </div>
+                <div v-if="isOldCardAlreadySelected(card.id)" class="card-disabled-mask">
+                  <span>已选择</span>
+                </div>
+              </div>
+            </ElTooltip>
+          </div>
+        </ElCol>
+
+        <!-- 右：新卡单选 + 自由组卡 -->
+        <ElCol :span="12">
+          <div class="selector-col-title">
+            <Sparkles style="width: 14px; height: 14px" />
+            选择新卡（单选）
+            <ElButton size="small" type="warning" plain @click="openFreeCardDialog">
+              <Sparkles style="width: 12px; height: 12px; margin-right: 4px" />
+              自由组卡
+            </ElButton>
+          </div>
+
+          <!-- 已选新卡预览（固定卡或自由卡） -->
+          <div v-if="tempSelectedNewCard" class="temp-new-card-preview">
+            <div class="card-type-icon" :style="{ backgroundColor: getCardTypeColor(tempSelectedNewCard.card_type) + '20', color: getCardTypeColor(tempSelectedNewCard.card_type) }">
+              <component :is="getCardTypeIcon(tempSelectedNewCard.card_type)" style="width: 16px; height: 16px" />
+            </div>
+            <span class="preview-name">{{ tempSelectedNewCard.card_name }}</span>
+            <ElTag :type="getCardTypeTag(tempSelectedNewCard.card_type)" size="small" effect="light">
+              {{ getCardTypeLabel(tempSelectedNewCard.card_type) }}
+            </ElTag>
+            <ElTag v-if="tempSelectedNewCard.is_free_card" type="danger" size="small" effect="dark">
+              自由组卡
+            </ElTag>
+            <span class="preview-price">¥{{ Number(tempSelectedNewCard.sale_price || 0).toFixed(2) }}</span>
+            <ElButton link type="danger" size="small" @click="clearTempNewCard">
+              <X style="width: 14px; height: 14px" />
+            </ElButton>
+          </div>
+
+          <!-- 类型筛选 + 搜索 -->
+          <div class="card-selector-toolbar">
+            <ElRadioGroup v-model="cardTypeFilter" size="small" class="type-tabs">
+              <ElRadioButton value="all">全部</ElRadioButton>
+              <ElRadioButton :value="1">充值卡</ElRadioButton>
+              <ElRadioButton :value="2">疗程卡</ElRadioButton>
+              <ElRadioButton :value="3">套餐卡</ElRadioButton>
+              <ElRadioButton :value="4">时效卡</ElRadioButton>
+            </ElRadioGroup>
+            <ElInput
+              v-model="cardSearchKeyword"
+              placeholder="搜索卡名称/编码"
+              size="small"
+              clearable
+              class="search-input"
+            />
+          </div>
+
+          <ElEmpty v-if="filteredCardOptions.length === 0" description="没有符合条件的卡种" :image-size="60" />
+          <div v-else class="card-selector-grid">
+            <ElTooltip
+              v-for="card in filteredCardOptions"
+              :key="card.id"
+              placement="top"
+              :show-after="300"
+              :disabled="!hasMoreInfo(card)"
+            >
+              <template #content>
+                <div class="card-tooltip-content">
+                  <div v-for="(line, idx) in buildItemsDetail(card)" :key="idx">{{ line }}</div>
+                  <div v-if="card.card_code">卡编码：{{ card.card_code }}</div>
+                  <div v-if="card.sale_department_ids?.length">限定销售部门：{{ card.sale_department_ids.map((id:any) => getDeptName(id)).join('、') }}</div>
+                  <div v-if="card.consume_department_ids?.length">限定消费部门：{{ card.consume_department_ids.map((id:any) => getDeptName(id)).join('、') }}</div>
+                  <div v-if="card.description">说明：{{ card.description }}</div>
+                </div>
+              </template>
+              <div
+                class="card-selector-item"
+                :class="{
+                  'is-selected': tempSelectedNewCard && !tempSelectedNewCard.is_free_card && tempSelectedNewCard.def_id === card.id,
+                }"
+                @click="toggleCardSelection(card.id)"
+              >
+                <div class="selector-item-header">
+                  <div class="selector-item-icon" :style="{ backgroundColor: getCardTypeColor(card.card_type) + '20', color: getCardTypeColor(card.card_type) }">
+                    <component :is="getCardTypeIcon(card.card_type)" style="width: 20px; height: 20px" />
+                  </div>
+                  <div class="selector-item-info">
+                    <div class="selector-item-name">{{ getCardDisplayName(card) }}</div>
+                    <ElTag :type="getCardTypeTag(card.card_type)" size="small" effect="light">
+                      {{ getCardTypeLabel(card.card_type) }}
+                    </ElTag>
+                  </div>
+                  <div v-if="tempSelectedNewCard && !tempSelectedNewCard.is_free_card && tempSelectedNewCard.def_id === card.id" class="selector-check">
+                    <Check style="width: 16px; height: 16px" />
+                  </div>
+                </div>
+                <div class="selector-item-body">
+                  <div class="selector-item-price">
+                    <span class="price-label">售价</span>
+                    <span class="price-value">¥{{ Number(card.sale_price || 0).toFixed(2) }}</span>
+                  </div>
+                  <div class="selector-item-meta">
+                    <span>有效期 {{ card.valid_days || 0 }} 天</span>
+                  </div>
+                </div>
+                <div class="selector-item-summary">
+                  <span class="summary-label">包含：</span>
+                  <span class="summary-text" :title="buildItemsDetail(card).join('\n')">
+                    {{ buildItemsSummary(card) }}
+                  </span>
+                </div>
+                <!-- 关键字段快速预览 -->
+                <div class="selector-item-quick-info">
+                  <span v-if="Number(card.original_price) > 0 && Number(card.original_price) !== Number(card.sale_price)" class="quick-tag">
+                    原价 ¥{{ Number(card.original_price).toFixed(0) }}
+                  </span>
+                  <span v-if="card.card_type === 1 && Number(card.discount_rate) > 0 && Number(card.discount_rate) < 1" class="quick-tag">
+                    折扣 {{ (Number(card.discount_rate) * 10).toFixed(1) }}折
+                  </span>
+                  <span v-if="card.card_type === 1 && card.bonus_rule && (Number(card.bonus_rule.threshold) > 0 || Number(card.bonus_rule.bonus_amount) > 0)" class="quick-tag">
+                    <Gift style="width:10px;height:10px" /> 满{{ Number(card.bonus_rule.threshold || 0).toFixed(0) }}赠{{ Number(card.bonus_rule.bonus_amount || 0).toFixed(0) }}
+                  </span>
+                </div>
+                <div v-if="card.items && card.items.length > 0" class="selector-item-tags">
+                  <span v-if="card.card_type === 2" class="tag-mini">
+                    {{ card.items.filter((i: any) => i.item_type === 1).length }} 个服务
+                  </span>
+                  <span v-else-if="card.card_type === 3" class="tag-mini">
+                    {{ card.items.filter((i: any) => i.item_type === 1).length }} 服务 /
+                    {{ card.items.filter((i: any) => i.item_type === 2).length }} 产品
+                  </span>
+                  <span v-else-if="card.card_type === 4" class="tag-mini">
+                    {{ card.items.filter((i: any) => i.item_type === 4).length }} 个部门
+                  </span>
+                </div>
+                <div class="selector-item-rules">
+                  <ElTag v-if="card.card_type === 4" size="small" type="info" effect="plain">
+                    {{ getUseRuleText(card.use_rule_type) }}
+                  </ElTag>
+                  <ElTag v-if="card.card_type === 4 && Number(card.max_use_count) > 0" size="small" type="info" effect="plain">
+                    限{{ card.max_use_count }}次
+                  </ElTag>
+                  <ElTag v-if="card.card_type === 4 && Number(card.use_interval) > 0" size="small" type="info" effect="plain">
+                    间隔{{ card.use_interval }}小时
+                  </ElTag>
+                </div>
+                <div v-if="card.description" class="selector-item-desc">
+                  {{ card.description }}
+                </div>
+              </div>
+            </ElTooltip>
+          </div>
+        </ElCol>
+      </ElRow>
       <template #footer>
-        <ElButton @click="cardDialogVisible = false">取消</ElButton>
-        <ElButton type="primary" @click="confirmCardSelection">确定选择</ElButton>
+        <ElButton @click="cardUpgradeSelectorVisible = false">取消</ElButton>
+        <ElButton type="primary" :loading="calcLoading" @click="confirmCardUpgradeSelection">
+          确认选择（旧卡 {{ tempSelectedOldCardIds.length }} 张 / 新卡 {{ tempSelectedNewCard ? '已选' : '未选' }}）
+        </ElButton>
       </template>
     </ElDialog>
 
@@ -3364,11 +3647,101 @@ watch(hasExcessAmount, (has) => {
   margin-left: auto;
 }
 
+/* ===== 合并弹窗：左右列小标题 ===== */
+.selector-col-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--el-text-color-primary);
+  margin-bottom: 10px;
+}
+
+.selector-col-tip {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--el-text-color-secondary);
+  margin-left: 4px;
+}
+
+/* ===== 合并弹窗右列：已选新卡预览条 ===== */
+.temp-new-card-preview {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  margin-bottom: 10px;
+  background: var(--el-color-primary-light-9);
+  border: 1px solid var(--el-color-primary-light-7);
+  border-radius: 8px;
+  font-size: 13px;
+}
+
+.temp-new-card-preview .card-type-icon {
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+}
+
+.preview-name {
+  font-weight: 600;
+  color: var(--el-text-color-primary);
+}
+
+.preview-price {
+  margin-left: auto;
+  font-weight: 600;
+  color: var(--el-color-primary);
+}
+
+/* ===== 主面板统一区块：子空态 / 汇总行 ===== */
+.empty-sub {
+  text-align: center;
+  color: var(--el-text-color-placeholder);
+  font-size: 13px;
+  padding: 32px 0;
+  background: var(--el-fill-color-light);
+  border-radius: 8px;
+}
+
+.conversion-summary {
+  display: flex;
+  gap: 32px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--el-border-color-lighter);
+  font-size: 13px;
+}
+
+.summary-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.summary-label {
+  color: var(--el-text-color-secondary);
+}
+
+.summary-value-primary {
+  color: var(--el-color-primary);
+  font-weight: 600;
+}
+
+.summary-value-highlight {
+  color: var(--el-color-danger);
+  font-weight: 600;
+  font-size: 15px;
+}
+
 .card-selector-grid {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 12px;
-  max-height: 460px;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+  max-height: 380px;
   overflow-y: auto;
   padding: 2px;
 }
@@ -3392,6 +3765,36 @@ watch(hasExcessAmount, (has) => {
 .card-selector-item.is-selected {
   border-color: var(--el-color-primary);
   background: var(--el-color-primary-light-9);
+}
+
+.card-selector-item.is-disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+  background: var(--el-fill-color-light);
+}
+
+.card-selector-item.is-disabled:hover {
+  transform: none;
+  box-shadow: none;
+  border-color: var(--el-border-color);
+}
+
+.card-disabled-mask {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.06);
+  border-radius: 8px;
+  font-size: 13px;
+  color: var(--el-text-color-secondary);
+  pointer-events: none;
+}
+
+.old-card-grid {
+  grid-template-columns: repeat(1, 1fr);
+  max-height: 460px;
 }
 
 .selector-item-header {
@@ -3487,8 +3890,45 @@ watch(hasExcessAmount, (has) => {
 }
 
 .card-tooltip-content {
-  line-height: 1.8;
+  line-height: 1.7;
   font-size: 12px;
+  max-width: 280px;
+}
+
+.card-tooltip-content div {
+  word-break: break-all;
+}
+
+.selector-item-summary {
+  display: flex;
+  gap: 4px;
+  align-items: baseline;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--el-border-color-lighter);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.selector-item-summary .summary-label {
+  color: var(--el-text-color-secondary);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.selector-item-summary .summary-text {
+  color: var(--el-text-color-regular);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.selector-item-rules {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 8px;
 }
 
 .selector-item-tags {
@@ -3515,15 +3955,6 @@ watch(hasExcessAmount, (has) => {
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
-}
-
-/* 旧卡选择弹窗：选中行高亮 */
-:deep(.el-table .is-selected-row) {
-  background-color: var(--el-color-primary-light-9) !important;
-}
-
-:deep(.el-table .is-selected-row:hover > td) {
-  background-color: var(--el-color-primary-light-8) !important;
 }
 
 /* ===== 自由组卡对话框 ===== */

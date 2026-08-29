@@ -161,14 +161,8 @@ const loadData = async (tab: string) => {
 };
 
 const handleTabChange = (tab: string) => {
-  // 首次切到某 Tab 时加载数据
-  if (tab === 'card' && cardOrders.value.length === 0) {
-    loadData('card');
-  } else if (tab === 'project' && projectOrders.value.length === 0) {
-    loadData('project');
-  } else if (tab === 'product' && productOrders.value.length === 0) {
-    loadData('product');
-  }
+  // 每次切换 Tab 都重新加载，确保数据最新
+  loadData(tab);
 };
 
 // ===== 卡历史消费记录 =====
@@ -324,7 +318,7 @@ watch(visible, (v) => {
     :close-on-click-modal="false"
   >
     <div v-loading="loading" class="refund-selector">
-      <ElTabs v-model="activeTab" @change="handleTabChange">
+      <ElTabs v-model="activeTab" @tab-change="handleTabChange">
         <!-- 退卡 Tab -->
         <ElTabPane name="card">
           <template #label>

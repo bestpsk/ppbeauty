@@ -385,7 +385,12 @@ class CardUpgradeOrderService extends BaseService
                 ->orderByDesc('open_time')
                 ->get();
 
-            return $cards->toArray();
+            return $cards->map(function ($card) {
+                $arr = $card->toArray();
+                // CustomerCard 本身无 card_name，使用卡种定义名称
+                $arr['card_name'] = $card->def_name ?: '';
+                return $arr;
+            })->toArray();
         } catch (\Throwable $e) {
             throw new AdminException($e->getMessage());
         }

@@ -40,6 +40,86 @@ class CustomerCardService extends BaseService
     }
 
     /**
+     * 获取顾客卡余列表（按卡类型分组）
+     *
+     * 查询 status in [1,2,3,6] 的主卡（排除套餐子卡），按 card_type 分组返回。
+     * 预加载 definition / serviceItems.service / productItems.product / deptAccessList。
+     *
+     * @param string $customerId
+     * @return array {recharge, treatment, package, time, summary}
+     */
+    public function getCardBalanceList(string $customerId): array
+    {
+        try {
+            if (empty($customerId)) {
+                throw new AdminException('顾客ID不能为空');
+            }
+
+            $cards = CustomerCard::with([
+                'definition' => function ($q) {
+                    $q->select(['id', 'card_name', 'card_type', 'valid_days', 'sale_price', 'discount_rate', 'use_rule_type', 'max_use_count', 'use_interval']);
+                },
+                'serviceItems.service' => function ($q) {
+                    $q->select(['id', 'name', 'standard_price']);
+                },
+                'productItems.product' => function ($q) {
+                    $q->select(['id', 'name', 'sale_price']);
+                },
+                'deptAccessList',
+            ])
+                ->where('cust_id', $customerId)
+                ->whereIn('status', [1, 2, 3, 6])
+                ->whereNull('parent_card_id')
+                ->orderByDesc('open_time')
+                ->get();
+
+            $recharge  = [];
+            $treatment = [];
+            $package   = [];
+            $time      = [];
+            $totalBalance = 0.0;
+
+            foreach ($cards as $card) {
+                $arr = $card->toArray();
+                $arr['card_name'] = $card->def_name ?: '';
+
+                $type = intval($card->card_type);
+                switch ($type) {
+                    case 1:
+                        $recharge[] = $arr;
+                        $totalBalance += floatval($card->balance) + floatval($card->bonus_balance);
+                        break;
+                    case 2:
+                        $treatment[] = $arr;
+                        break;
+                    case 3:
+                        $package[] = $arr;
+                        break;
+                    case 4:
+                        $time[] = $arr;
+                        break;
+                }
+            }
+
+            return [
+                'recharge'  => $recharge,
+                'treatment' => $treatment,
+                'package'   => $package,
+                'time'      => $time,
+                'summary'   => [
+                    'recharge_count'  => count($recharge),
+                    'treatment_count' => count($treatment),
+                    'package_count'   => count($package),
+                    'time_count'      => count($time),
+                    'recharge_balance' => round($totalBalance, 2),
+                ],
+            ];
+        } catch (\Throwable $e) {
+            throw new AdminException($e->getMessage());
+        }
+    }
+
+    /**
      * 开卡（核心方法）
      */
     public function openCard(array $data): CustomerCard

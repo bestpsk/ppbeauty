@@ -5,6 +5,7 @@ namespace app\service\admin\cashier\refund;
 
 use app\adminapi\CurrentUser;
 use app\dao\system\cashier\CashierOrderDao;
+use app\model\system\card\CardDefinition;
 use app\model\system\card\CardTransLog;
 use app\model\system\card\CustomerCard;
 use app\model\system\cashier\CashierOrder;
@@ -144,10 +145,9 @@ class CardRefundOrderService extends BaseService
     /**
      * 查询顾客历史消费订单（退单数据源）
      *
-     * 按 refundType 筛选订单类型与明细类型，仅返回已审核(status=1)的订单:
-     * - card:    consume_type=open_card, item_type=card
-     * - project: consume_type in (cash, card_consume), item_type=project
-     * - product: consume_type in (cash, card_consume), item_type=product
+     * - card:    从持卡表查(biz_customer_card status=2)，通过 extra_data->card_id 反查原始开卡订单
+     * - project: consume_type in (cash, card_consume), item_type=project, status=1
+     * - product: consume_type in (cash, card_consume), item_type=product, status=1
      *
      * 明细过滤: refund_status != 2(排除已全退的明细)
      *
@@ -165,16 +165,31 @@ class CardRefundOrderService extends BaseService
                 throw new AdminException('退单类型无效，仅支持 card/project/product');
             }
 
-            // 按类型确定查询条件
-            $consumeTypes = match ($refundType) {
-                'card'    => ['open_card'],
-                'project', 'product' => ['cash', 'card_consume'],
-            };
-            $itemType = $refundType; // card/project/product
+            // 退卡：从持卡表查（不依赖开卡订单审核状态）
+            if ($refundType === 'card') {
+                return $this->getRefundableCardsAsOrderFormat($customerId);
+            }
 
-            $orders = CashierOrder::with(['orderItem' => function ($q) use ($itemType) {
+            // 退项目/退产品：从消费订单查（仅已审核）
+            $consumeTypes = ['cash', 'card_consume'];
+            $itemType = $refundType; // project/product
+
+            // 获取所有卡种名称（含已删除），用于排除错误归类为项目/产品的卡信息明细
+            // withTrashed: 异常数据可能引用已被软删除的卡种定义
+            $cardNames = CardDefinition::withTrashed()
+                ->whereNotNull('card_name')
+                ->where('card_name', '!=', '')
+                ->pluck('card_name')
+                ->unique()
+                ->toArray();
+
+            $orders = CashierOrder::with(['orderItem' => function ($q) use ($itemType, $cardNames) {
                 $q->where('item_type', $itemType)
                     ->where('refund_status', '!=', 2);
+                // 排除 item_name 匹配卡名的异常明细（旧数据可能将卡信息错误标记为 project/product）
+                if (!empty($cardNames)) {
+                    $q->whereNotIn('item_name', $cardNames);
+                }
             }])
                 ->where('customer_id', $customerId)
                 ->where('status', 1)
@@ -246,6 +261,81 @@ class CardRefundOrderService extends BaseService
         } catch (\Throwable $e) {
             throw new AdminException($e->getMessage());
         }
+    }
+
+    /**
+     * 从持卡表查可退卡，包装成订单+明细兼容格式
+     *
+     * 数据源: biz_customer_card (status=2 正常, parent_card_id IS NULL 主卡)
+     * 通过 CashierOrderItem.extra_data->card_id 反查原始开卡订单
+     * 返回格式与 getCustomerHistoryOrders 的 card 类型一致
+     *
+     * @param string $customerId
+     * @return array
+     */
+    private function getRefundableCardsAsOrderFormat(string $customerId): array
+    {
+        $cards = CustomerCard::with(['definition' => function ($q) {
+                $q->select(['id', 'card_name', 'card_type', 'valid_days', 'sale_price']);
+            }])
+            ->where('cust_id', $customerId)
+            ->where('status', 2)
+            ->whereNull('parent_card_id')
+            ->orderByDesc('open_time')
+            ->get();
+
+        $result = [];
+        foreach ($cards as $card) {
+            // 通过 extra_data->card_id 反查原始开卡订单明细（参照 refundCalc）
+            $originalOrderItem = CashierOrderItem::where('extra_data->card_id', (string)$card->id)
+                ->where('item_type', 'card')
+                ->first();
+            $order = $originalOrderItem
+                ? CashierOrder::find($originalOrderItem->order_id)
+                : null;
+
+            $salePrice = floatval($card->definition?->sale_price ?? 0);
+
+            $result[] = [
+                'order_id'        => $order ? (string)$order->id : (string)$card->id,
+                'order_no'        => $order?->order_no ?? $card->card_no,
+                'consume_type'    => $order?->consume_type ?? 'open_card',
+                'order_date'      => $order?->order_date ?? ($card->open_time ? date('Y-m-d', (int)$card->open_time) : date('Y-m-d')),
+                'order_time'      => $order?->order_time ?? $card->open_time,
+                'payment_method'  => $order?->payment_method ?? '',
+                'payment_info'    => $order?->payment_info ?? null,
+                'total_amount'    => $order ? floatval($order->total_amount) : $salePrice,
+                'paid_amount'     => $order ? floatval($order->paid_amount) : $salePrice,
+                'department_name' => $order?->department_name ?? '',
+                'creator_name'    => $order?->creator_name ?? '',
+                'items' => [[
+                    'item_id'             => (string)$card->id,
+                    'item_type'           => 'card',
+                    'item_name'           => $card->definition?->card_name ?? '未知卡',
+                    'item_ref_id'         => (string)($card->def_id ?? ''),
+                    'quantity'             => 1,
+                    'unit_price'          => $salePrice,
+                    'total_price'         => $salePrice,
+                    'refund_status'       => 0,
+                    'refund_amount'       => 0,
+                    'refund_quantity'     => 0,
+                    'refundable_quantity' => 1,
+                    'extra_data'          => [
+                        'card_id'        => (string)$card->id,
+                        'card_no'        => $card->card_no,
+                        'card_type'      => $card->card_type,
+                        'before_balance' => floatval($card->balance),
+                        'before_bonus'   => floatval($card->bonus_balance),
+                    ],
+                    'card_id'             => (string)$card->id,
+                    'card_no'             => $card->card_no,
+                    'card_type'           => $card->card_type,
+                    'order_item_id'       => $originalOrderItem ? (string)$originalOrderItem->id : null,
+                ]],
+            ];
+        }
+
+        return $result;
     }
 
     /**
